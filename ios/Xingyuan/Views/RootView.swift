@@ -10,7 +10,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            GlassBackground()
+            GlassBackground().ignoresSafeArea()
             Group {
                 switch tab {
                 case 0: HomeView(tab: $tab)
@@ -47,6 +47,7 @@ struct RootView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
         .animation(.easeInOut(duration: 0.25), value: app.toast)
         .preferredColorScheme(theme.isLight ? .light : .dark)
         .overlay {
