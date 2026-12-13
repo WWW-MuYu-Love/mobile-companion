@@ -54,7 +54,7 @@ struct LocationView: View {
                             stat("记录点", store.points.isEmpty ? "—" : "\(store.points.count)")
                             stat("最近停留", store.points.last(where: { !$0.place.isEmpty })?.place ?? "—")
                         }
-                        TimelineView(highlightAt: highlightAt).frame(height: 120)
+                        LocationTimelineCanvas(highlightAt: highlightAt).frame(height: 120)
                         SectionLabel(title: "地点事件")
                         if store.events.isEmpty {
                             Text("今天还没有记录到地点变化").font(.footnote).foregroundStyle(Theme.textSecondary)
@@ -255,7 +255,7 @@ struct RadarView: View {
 }
 
 /// 今日轨迹：速度柱+停留色块+现在游标（对齐 LocationTimelineView）。
-struct TimelineView: View {
+struct LocationTimelineCanvas: View {
     @ObservedObject var store = PlaceStore.shared
     var highlightAt: Double?
     var body: some View {
