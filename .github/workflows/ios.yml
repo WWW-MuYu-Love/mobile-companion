@@ -10,6 +10,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: App icon
+        run: sips -z 1024 1024 app/src/main/res/drawable-nodpi/app_logo.png --out ios/Xingyuan/Assets.xcassets/AppIcon.appiconset/icon-1024.png
       - name: Generate project
         working-directory: ios
         run: xcodegen generate
