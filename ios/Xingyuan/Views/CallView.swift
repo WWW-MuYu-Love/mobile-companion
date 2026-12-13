@@ -49,7 +49,7 @@ struct CallView: View {
                 if showHistory {
                     historyPage.transition(.move(edge: .trailing))
                 } else {
-                    callPage(geo: geo, landscape: landscape)
+                    callPage(geo: geo.size, landscape: landscape)
                         .transition(.move(edge: .leading))
                 }
             }

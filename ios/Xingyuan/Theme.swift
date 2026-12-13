@@ -41,7 +41,7 @@ enum Theme {
         /// 按压涟漪色（安卓 glass.ripple）
         var glassRipple: Color { isLight ? accentStrong.opacity(40.0 / 255) : Color.white.opacity(58.0 / 255) }
         var overlayRgb: Color { isLight ? textPrimary : Color.white }
-        var strokeRgb: Color { isLight ? textPrimary : rgb(234, 255, 252) }
+        var strokeRgb: Color { isLight ? textPrimary : Theme.rgb(234, 255, 252) }
         /// 表面底色：alpha 由玻璃强度驱动（安卓 surfaceTint）
         func surfaceTint(strength: Double) -> Color {
             if isLight {
@@ -54,7 +54,7 @@ enum Theme {
         func strongSurfaceTint(strength: Double) -> Color {
             let scale = 0.60 + (strength - 28) * 0.40 / 54
             let baseAlpha = isLight ? 212.0 : 168.0
-            return (isLight ? Color.white : rgb(9, 22, 26)).opacity(baseAlpha * scale / 255)
+            return (isLight ? Color.white : Theme.rgb(9, 22, 26)).opacity(baseAlpha * scale / 255)
         }
     }
     static let styleKeys = ["aurora","ocean","rose","sunset","forest","lilac","silver"]
@@ -296,15 +296,17 @@ struct GlassButton: View {
         if !enabled {
             // 安卓 buttonStates 禁用态：disabledFill 玻璃面，不是整钮变淡
             GlassSurfaceBackground(cornerRadius: 14, tint: p.glassDisabledFill)
-        } else switch style {
-        case .primary:
-            shape.fill(LinearGradient(colors: [p.accent, p.accentGradientEnd],
-                                      startPoint: .leading, endPoint: .trailing))
-        case .secondary:
-            GlassSurfaceBackground(cornerRadius: 14, tint: p.glassFillSubtle)
-        case .danger:
-            GlassSurfaceBackground(cornerRadius: 14, tint: Theme.statusToneColors(3).bg,
-                                   stroke: Theme.statusToneColors(3).text.opacity(96.0 / 255))
+        } else {
+            switch style {
+            case .primary:
+                shape.fill(LinearGradient(colors: [p.accent, p.accentGradientEnd],
+                                          startPoint: .leading, endPoint: .trailing))
+            case .secondary:
+                GlassSurfaceBackground(cornerRadius: 14, tint: p.glassFillSubtle)
+            case .danger:
+                GlassSurfaceBackground(cornerRadius: 14, tint: Theme.statusToneColors(3).bg,
+                                       stroke: Theme.statusToneColors(3).text.opacity(96.0 / 255))
+            }
         }
     }
 }
