@@ -105,6 +105,23 @@ final class GatewayClient {
     func fetchPersona() async -> GatewayResult {
         await request("/persona", method: "GET", payload: nil, token: sessionToken)
     }
+    func savePersona(name: String) async -> GatewayResult {
+        await request("/persona", method: "POST",
+                      payload: ["bot_name": String(name.trimmingCharacters(in: .whitespaces).prefix(12))],
+                      token: sessionToken)
+    }
+    func reportDeviceActivity(privacyMode: Bool) async -> GatewayResult {
+        // iOS 无使用情况访问，活动摘要占位上报空类别（安卓为 AppActivityCollector）
+        await request("/device/activity", method: "POST", payload: [
+            "app_id": "", "app_label": "", "display_title": "", "category": "other",
+            "music_playing": false, "music_source": "", "privacy_mode": privacyMode,
+            "consent": true, "app_state": "foreground",
+            "captured_at": Int64(Date().timeIntervalSince1970 * 1000)], token: sessionToken)
+    }
+    var clientId: String {
+        if let v = defaults.string(forKey: "client_id"), !v.isEmpty { return v }
+        let v = "ios-" + UUID().uuidString; defaults.set(v, forKey: "client_id"); return v
+    }
 
     func createRoom(mode: String, requestId: String) async -> GatewayResult {
         // client 标记：网关据此允许统一代理下的 LAN 明文通话（安卓为 android_native）
@@ -142,15 +159,16 @@ final class GatewayClient {
     @discardableResult
     func uploadLocation(latitude: Double, longitude: Double, accuracy: Double,
                         altitude: Double?, speed: Double, bearing: Double,
-                        capturedAt: Date) async -> GatewayResult {
+                        capturedAt: Date, label: String = "", place: [String: Any]? = nil) async -> GatewayResult {
         var payload: [String: Any] = [
             "latitude": latitude, "longitude": longitude,
             "accuracy_m": accuracy, "speed_mps": max(speed, 0),
             "bearing": bearing >= 0 ? bearing : 0,
             "captured_at": Int64(capturedAt.timeIntervalSince1970 * 1000),
-            "label": "",
+            "label": label,
         ]
         if let altitude { payload["altitude_m"] = altitude }
+        if let place { payload["place"] = place }
         return await request("/location", method: "POST", payload: payload, token: sessionToken)
     }
 

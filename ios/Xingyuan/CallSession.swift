@@ -22,6 +22,22 @@ final class CallSession: NSObject, ObservableObject {
     @Published var transcript: [TranscriptLine] = []
     @Published var recording = false
     @Published var muted = false
+    @Published var listenMode: String = UserDefaults.standard.string(forKey: "listen_mode") ?? "push_to_talk" {
+        didSet { UserDefaults.standard.set(listenMode, forKey: "listen_mode") }
+    }
+    @Published var handsFreePaused = false
+    @Published var speaking = false
+    @Published var voiceLevel: Double = 0
+    @Published var userLine = ""
+    var cameraFrameProvider: (() -> String?)?
+    var cameraActive = false
+    private var vadTimer: Timer?
+    private var noiseFloor = 520.0
+    private var loudStreak = 0
+    private var speechStartedAt: Date?
+    private var lastLoudAt: Date?
+    private var segmentStartedAt: Date?
+    private var bargedIn = false
 
     private var task: URLSessionWebSocketTask?
     private var resumeToken = ""
@@ -42,6 +58,7 @@ final class CallSession: NSObject, ObservableObject {
     func hangup() {
         userLeaving = true
         if connected { send(["type": "call_state", "active": false]) }
+        stopHandsFree()
         stopRecording(sendAudio: false)
         stopPlayback()
         task?.cancel(with: .normalClosure, reason: nil)
@@ -132,10 +149,13 @@ final class CallSession: NSObject, ObservableObject {
             statusText = "已接通"
             subtitle = "我在听"
             send(["type": "call_state", "active": true])
+            send(["type": "call_frame", "active": cameraActive])
+            if listenMode == "hands_free" && !handsFreePaused { startHandsFree() }
         case "status":
             statusText = message["text"] as? String ?? "通话中"
         case "user_text":
-            addLine(speaker: "你", text: message["text"] as? String ?? "", isBot: false)
+            userLine = message["text"] as? String ?? ""
+            addLine(speaker: "你", text: userLine, isBot: false)
         case "bot_delta":
             subtitle = message["text"] as? String ?? ""
         case "bot_text":
@@ -178,7 +198,7 @@ final class CallSession: NSObject, ObservableObject {
     func toggleMute() {
         muted.toggle()
         if muted { stopPlayback() }
-        send(["type": "call_tts", "enabled": !muted])
+        send(["type": "set_call_tts", "enabled": !muted])
     }
 
     // MARK: - 录音（按住说话，m4a/AAC 对齐安卓）
@@ -212,6 +232,7 @@ final class CallSession: NSObject, ObservableObject {
                 AVEncoderBitRateKey: 96000,
             ]
             let next = try AVAudioRecorder(url: url, settings: settings)
+            next.isMeteringEnabled = true
             next.record()
             recorder = next
             recordingURL = url
@@ -237,12 +258,16 @@ final class CallSession: NSObject, ObservableObject {
         }
         try? FileManager.default.removeItem(at: url)
         recordingURL = nil
-        send([
+        var payload: [String: Any] = [
             "type": "audio_utterance",
             "utterance_id": UUID().uuidString,
             "mime": "audio/mp4",
             "data": data.base64EncodedString(),
-        ])
+            "client_local_time": ISO8601DateFormatter().string(from: Date()),
+            "client_timezone": TimeZone.current.identifier,
+        ]
+        if cameraActive, let frame = cameraFrameProvider?() { payload["frame"] = frame }
+        send(payload)
     }
 
     // MARK: - 播放
@@ -297,6 +322,106 @@ final class CallSession: NSObject, ObservableObject {
         player = nil
         synthesizer.stopSpeaking(at: .immediate)
     }
+
+    // MARK: - 持续聆听 VAD（对齐 CallListenPolicy：自适应阈值/900ms静音/380ms最短/20s最长/barge-in）
+    func setListenMode(_ mode: String) {
+        listenMode = mode
+        if mode == "hands_free" {
+            handsFreePaused = false
+            subtitle = "持续聆听已开启：直接开口即可"
+            if connected { startHandsFree() }
+        } else {
+            stopHandsFree()
+            subtitle = "已切回按住说话"
+        }
+    }
+    func toggleHandsFreePause() {
+        if handsFreePaused {
+            handsFreePaused = false; subtitle = "持续聆听中"
+            if connected { startHandsFree() }
+        } else {
+            handsFreePaused = true; stopHandsFree(); subtitle = "已暂停聆听"
+        }
+    }
+    func startHandsFree() {
+        guard connected, listenMode == "hands_free", !handsFreePaused, vadTimer == nil else { return }
+        AVAudioApplication.requestRecordPermission { [weak self] granted in
+            Task { @MainActor in
+                guard let self, granted else {
+                    self?.subtitle = "未授予麦克风权限，已暂停持续聆听"
+                    self?.handsFreePaused = true
+                    return
+                }
+                self.beginSegment()
+                self.vadTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+                    Task { @MainActor in self?.vadTick() }
+                }
+            }
+        }
+    }
+    func stopHandsFree() {
+        vadTimer?.invalidate(); vadTimer = nil
+        speaking = false; voiceLevel = 0
+        if recording { stopRecording(sendAudio: false) }
+    }
+    private func beginSegment() {
+        segmentStartedAt = Date(); speechStartedAt = nil; lastLoudAt = nil
+        loudStreak = 0; bargedIn = false
+        if !recording { beginRecording() }
+        statusText = "持续聆听中"
+    }
+    private func vadTick() {
+        guard let recorder, recording else { return }
+        recorder.updateMeters()
+        let db = Double(recorder.averagePower(forChannel: 0)) // -160..0
+        let amplitude = pow(10, db / 20) * 32767
+        voiceLevel = min(amplitude / 11000, 1)
+        let threshold = min(max(noiseFloor * 2.4 + 900, 2200), 9500)
+        let now = Date()
+        if amplitude < threshold { noiseFloor += (amplitude - noiseFloor) * 0.08 }
+        if speechStartedAt == nil {
+            if amplitude >= threshold {
+                loudStreak += 1
+                if loudStreak >= 2 {
+                    speechStartedAt = now; lastLoudAt = now; speaking = true
+                    statusText = "正在听你说"
+                }
+            } else { loudStreak = 0 }
+        } else {
+            if amplitude >= threshold {
+                lastLoudAt = now
+                let botPlaying = player?.isPlaying == true || synthesizer.isSpeaking
+                if !bargedIn, botPlaying, amplitude >= threshold * 1.45,
+                   now.timeIntervalSince(speechStartedAt!) >= 0.42 {
+                    bargedIn = true; stopPlayback()
+                }
+            } else if let last = lastLoudAt, now.timeIntervalSince(last) >= 0.9 {
+                finishSegment(send: last.timeIntervalSince(speechStartedAt!) >= 0.38)
+                return
+            }
+        }
+        if let seg = segmentStartedAt, now.timeIntervalSince(seg) >= 20 {
+            finishSegment(send: speechStartedAt != nil)
+        }
+    }
+    private func finishSegment(send: Bool) {
+        speaking = false; voiceLevel = 0
+        stopRecording(sendAudio: send)
+        Task {
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            if connected, listenMode == "hands_free", !handsFreePaused, vadTimer != nil {
+                beginSegment()
+            }
+        }
+    }
+    // MARK: - 摄像头帧（5秒一帧由 CallView 定时调用）
+    func sendCameraFrame(active: Bool, imageDataUrl: String?) {
+        cameraActive = active
+        var payload: [String: Any] = ["type": "call_frame", "active": active]
+        if let imageDataUrl { payload["image"] = imageDataUrl }
+        send(payload)
+    }
+    var isBotPlaying: Bool { player?.isPlaying == true || synthesizer.isSpeaking }
 
     private func send(_ payload: [String: Any]) {
         guard let task,

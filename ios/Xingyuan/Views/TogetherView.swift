@@ -8,80 +8,28 @@ struct RoomPresentation: Identifiable {
 
 struct TogetherView: View {
     @EnvironmentObject var app: AppState
-    @State private var creating: String?
     @State private var room: RoomPresentation?
-
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                PageHeader(title: "一起", subtitle: "创建一次性共同房间")
-                if !app.roomReady && !app.roomBlocker.isEmpty {
-                    GlassCard {
-                        Text(app.roomBlocker)
-                            .foregroundStyle(Theme.error).font(.subheadline)
-                    }
-                }
-                modeCard(mode: "call", title: "视频通话", icon: "video.fill",
-                         desc: "原生通话页：按住说话、字幕与语音回复")
-                modeCard(mode: "watch", title: "一起看", icon: "play.rectangle.fill",
-                         desc: "在房间网页里一起看视频")
-                modeCard(mode: "novel", title: "一起读", icon: "book.fill",
-                         desc: "在房间网页里一起读")
-                modeCard(mode: "work", title: "工作协同", icon: "briefcase.fill",
-                         desc: "在房间网页里协同")
-            }
-            .padding(20)
+                PageHeader(title: "一起", subtitle: "视频通话与共同观看")
+                Text(app.roomText).font(.footnote).foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                card("call", "video.fill", "视频通话", "内置通话页 · 摄像头和麦克风按需授权")
+                card("watch", "play.rectangle.fill", "一起看", "原生播放器 · 链接解析、进度同步与断线恢复")
+                card("novel", "book.fill", "一起读", "小说阅读器 · 左滑一起聊 · 无剧透护栏")
+                card("work", "briefcase.fill", "工作协同", "和 Bot 共处一室专注做事")
+                Text("同一时间保持一个房间 · 关闭页面即离开")
+                    .font(.footnote).foregroundStyle(Theme.textSecondary)
+            }.padding(22)
         }
-        .fullScreenCover(item: $room) { presentation in
-            if presentation.mode == "call" {
-                CallView(roomUrl: presentation.url)
-            } else {
-                WebRoomView(urlString: presentation.url, title: modeLabel(presentation.mode))
-            }
-        }
+        .fullScreenCover(item: $room) { p in RoomHostView(presentation: p) }
     }
-
-    private func modeLabel(_ mode: String) -> String {
-        ["call": "视频通话", "watch": "一起看", "novel": "一起读", "work": "工作协同"][mode] ?? mode
-    }
-
-    private func modeCard(mode: String, title: String, icon: String, desc: String) -> some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Image(systemName: icon).foregroundStyle(Theme.accent)
-                    Text(title).font(.headline).foregroundStyle(Theme.textPrimary)
-                    Spacer()
-                    if creating == mode { ProgressView().tint(.white) }
-                }
-                Text(desc).font(.footnote).foregroundStyle(Theme.textSecondary)
-                GlassButton(title: creating == mode ? "正在准备…" : "开始",
-                            enabled: app.paired && creating == nil
-                                && app.capabilities[mode] == true) {
-                    create(mode: mode)
-                }
-            }
-        }
-    }
-
-    private func create(mode: String) {
-        creating = mode
-        Task {
-            let gateway = GatewayClient.shared
-            let requestId = gateway.stableRequestId(kind: "room", key: mode)
-            let result = await gateway.createRoom(mode: mode, requestId: requestId)
-            creating = nil
-            guard result.success, let url = result.data?["url"] as? String, !url.isEmpty else {
-                let uncertain = (result.body?["uncertain"] as? Bool) == true
-                if !uncertain, (400...499).contains(result.statusCode),
-                   ![408, 409, 429].contains(result.statusCode) {
-                    gateway.clearRequestId(kind: "room", key: mode)
-                }
-                app.showToast(result.message.isEmpty ? "房间没有返回可用链接" : result.message)
-                return
-            }
-            gateway.clearRequestId(kind: "room", key: mode)
-            room = RoomPresentation(url: url, mode: mode)
+    func card(_ mode: String, _ icon: String, _ title: String, _ desc: String) -> some View {
+        ActionCard(icon: icon, title: title, subtitle: desc,
+                   enabled: app.capabilities[mode] == true || !app.paired) {
+            Task { if let url = await app.createRoom(mode: mode) {
+                room = RoomPresentation(url: url, mode: mode) } }
         }
     }
 }

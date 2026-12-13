@@ -11,7 +11,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>$(MARKETING_VERSION)</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
@@ -21,6 +21,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>视频通话时发送镜头画面给你的陪伴服务</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接局域网内的陪伴网关。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
