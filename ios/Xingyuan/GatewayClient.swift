@@ -63,6 +63,7 @@ final class GatewayClient {
     }
 
     func pair(base: String, pairing: String, requestedUserId: String) async -> GatewayResult {
+        let pairing = pairing.trimmingCharacters(in: .whitespacesAndNewlines)
         let effective = pairing.isEmpty ? pairingToken : pairing
         guard !effective.isEmpty else {
             return GatewayResult(success: false, statusCode: 0, body: nil, message: "请填写配对令牌")
