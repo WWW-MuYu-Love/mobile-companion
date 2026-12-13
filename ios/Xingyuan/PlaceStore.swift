@@ -52,7 +52,7 @@ final class PlaceStore: ObservableObject {
         let dl = (p.longitude - l.coordinate.longitude) * .pi/180
         let y = sin(dl) * cos(lat2)
         let x = cos(lat1)*sin(lat2) - sin(lat1)*cos(lat2)*cos(dl)
-        return (atan2(y, x) * 180/.pi + 360).truncatingRemainder(dividingBy: 360)
+        return (atan2(y, x) * 180 / Double.pi + 360).truncatingRemainder(dividingBy: 360)
     }
     /// 地点匹配 payload + 稳定性去抖（连续2次确认），对齐 PlaceMatchPolicy。
     func currentPlacePayload() -> [String: Any]? {
