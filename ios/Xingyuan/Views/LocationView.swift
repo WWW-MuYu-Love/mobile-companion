@@ -357,7 +357,7 @@ struct LocationTimelineCanvas: View {
             func x(_ at: Double) -> Double { 8 + (at - start) / (end - start) * (size.width - 16) }
             var axis = Path(); axis.move(to: CGPoint(x: 8, y: axisY))
             axis.addLine(to: CGPoint(x: size.width - 8, y: axisY))
-            ctx.stroke(axis, with: .color(strokeRgb.opacity(60.0 / 255)), lineWidth: 1)
+            ctx.stroke(axis, with: .color(ThemeStore.shared.palette.strokeRgb.opacity(60.0 / 255)), lineWidth: 1)
             for p in points {
                 let h = 3 + (axisY - 30) * min(p.speed / 8, 1)
                 let rect = CGRect(x: x(p.at) - 1.5, y: axisY - h, width: 3, height: h)

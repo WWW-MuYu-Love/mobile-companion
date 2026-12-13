@@ -516,10 +516,12 @@ struct SettingsRow<Control: View>: View {
         .padding(.horizontal, 12).padding(.vertical, 8)
         .frame(minHeight: subtitle.isEmpty ? 52 : 58)
         .contentShape(Rectangle())
-        if let action {
-            Button(action: action) { row }.buttonStyle(PressScaleStyle())
-        } else {
-            row
+        Group {
+            if let action {
+                Button(action: action) { row }.buttonStyle(PressScaleStyle())
+            } else {
+                row
+            }
         }
     }
 }
