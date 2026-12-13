@@ -194,7 +194,10 @@ struct RadarView: View {
     @ObservedObject var store = PlaceStore.shared
     var body: some View {
         TimelineView(.animation) { timeline in
-            Canvas { ctx, size in
+            Canvas { ctx, size in drawRadar(ctx, size, timeline.date) }
+        }.accessibilityLabel("陪伴雷达，以自己为中心显示已保存地点的方位与距离")
+    }
+    func drawRadar(_ ctx: GraphicsContext, _ size: CGSize, _ date: Date) {
                 let center = CGPoint(x: size.width/2, y: size.height/2)
                 let radius = min(size.width, size.height)/2 - 18
                 for f in [1.0, 0.66, 0.33] {
@@ -214,7 +217,7 @@ struct RadarView: View {
                     ctx.draw(Text(label).font(.caption).foregroundColor(Theme.textSecondary),
                              at: CGPoint(x: center.x + sin(a)*(radius+12), y: center.y - cos(a)*(radius+12)))
                 }
-                let t = timeline.date.timeIntervalSince1970
+                let t = date.timeIntervalSince1970
                 let beam = (t.truncatingRemainder(dividingBy: 7) / 7) * 2 * .pi
                 var wedge = Path()
                 wedge.move(to: center)
@@ -249,8 +252,6 @@ struct RadarView: View {
                 ctx.draw(Text(PlaceStore.distanceText(scaleMax)).font(.caption2)
                     .foregroundColor(Theme.textSecondary),
                          at: CGPoint(x: center.x, y: center.y + radius + 12))
-            }
-        }.accessibilityLabel("陪伴雷达，以自己为中心显示已保存地点的方位与距离")
     }
 }
 
