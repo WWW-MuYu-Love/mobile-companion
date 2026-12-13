@@ -9,38 +9,86 @@ struct GamesView: View {
     var games: [GameItem] { app.games }
     var current: GameItem? { games.isEmpty ? nil : games[min(index, games.count - 1)] }
 
+    /// 卡牌尺寸（安卓 buildGamesPage）：竖屏宽 72% 钳 230..360、高 = 宽×1.42
+    /// 钳 56% 屏高（下限 280）；横屏三卡反算卡宽钳 190..300、高钳屏高-170（下限 240）。
+    func cardSize(_ geo: GeometryProxy) -> (w: CGFloat, h: CGFloat, landscape: Bool) {
+        let landscape = geo.size.width > geo.size.height
+        if landscape {
+            let contentWidth = min(geo.size.width, 1100) - 44
+            var w = min(max((contentWidth - 14 * 2) / 3, 190), 300)
+            let maxH = max(geo.size.height - 170, 240)
+            let h = min(w * 1.42, maxH)
+            w = h / 1.42
+            return (w, h, true)
+        }
+        let maxW = min(max(geo.size.width * 0.72, 230), 360)
+        let maxH = max(geo.size.height * 0.56, 280)
+        let w = min(maxW, maxH / 1.42)
+        return (w, w * 1.42, false)
+    }
+    func wrapped(_ i: Int) -> Int {
+        games.isEmpty ? 0 : ((i % games.count) + games.count) % games.count
+    }
+
     var body: some View {
         GeometryReader { geo in
-            // 卡牌同时受宽度与高度约束（安卓：宽 72% 钳 230..360，高 = 宽*1.42 钳 56% 屏高）
-            let maxW = min(max(geo.size.width * 0.72, 230), 360)
-            let maxH = max(geo.size.height * 0.56, 280)
-            let cardW = min(maxW, maxH / 1.42)
-            let cardH = cardW * 1.42
+            let size = cardSize(geo)
+            let cardW = size.w, cardH = size.h, landscape = size.landscape
             ScrollView {
                 VStack(spacing: 0) {
-                    // 标题略收一号：24 / 副标题 12 下距 10，左对齐（安卓 pageScaffold）
-                    PageHeader(title: "一起玩", subtitle: "左右拖动切牌 · 点按卡牌开局",
-                               titleSize: 24, subtitleSize: 12, subtitleBottom: 10)
+                    // 竖屏标题 24 / 副标题 12 下距 10；横屏标题缩 18、副标题隐藏、
+                    // 上距 8，纵向空间全让给三张卡（安卓 buildGamesPage 横屏分支）。
+                    // 注意：project.yml 目前只允许竖屏，横屏布局需先放开方向才会在真机触发。
+                    PageHeader(title: "一起玩",
+                               subtitle: landscape ? "" : "左右拖动切牌 · 点按卡牌开局",
+                               titleSize: landscape ? 18 : 24, subtitleSize: 12,
+                               subtitleBottom: 10)
                     if let game = current {
                         ZStack {
-                            // 牌背槽位：depth1 scale.96 下移16 转-2.2° alpha.95；
-                            // depth2 scale.92 下移30 转1.6° alpha.8（安卓 gameSlot）
-                            if games.count > 2 {
-                                cardBack(w: cardW, h: cardH)
-                                    .scaleEffect(0.92).offset(y: 30)
-                                    .rotationEffect(.degrees(1.6)).opacity(0.8)
-                            }
-                            if games.count > 1 {
-                                cardBack(w: cardW, h: cardH)
-                                    .scaleEffect(0.96).offset(y: 16)
-                                    .rotationEffect(.degrees(-2.2)).opacity(0.95)
+                            if landscape && games.count >= 3 {
+                                // 横屏三卡：两侧 scale 0.9 / alpha 0.72，
+                                // 偏移 ±(卡宽×0.94+14)，三张都可直接点按开局
+                                sideCard(games[wrapped(index - 1)], w: cardW, h: cardH,
+                                         offsetX: -(cardW * 0.94 + 14))
+                                sideCard(games[wrapped(index + 1)], w: cardW, h: cardH,
+                                         offsetX: cardW * 0.94 + 14)
+                            } else if !landscape {
+                                // 牌背槽位：depth1 scale.96 下移16 转-2.2° alpha.95；
+                                // depth2 scale.92 下移30 转1.6° alpha.8（安卓 gameSlot）
+                                if games.count > 2 {
+                                    cardBack(w: cardW, h: cardH)
+                                        .scaleEffect(0.92).offset(y: 30)
+                                        .rotationEffect(.degrees(1.6)).opacity(0.8)
+                                }
+                                if games.count > 1 {
+                                    cardBack(w: cardW, h: cardH)
+                                        .scaleEffect(0.96).offset(y: 16)
+                                        .rotationEffect(.degrees(-2.2)).opacity(0.95)
+                                }
+                                // 拖动中的候选牌：从 depth1 槽位随进度抬升到台前
+                                // （安卓 prepareGameDrag / updateGameDrag）
+                                if dragX != 0 && games.count > 1 {
+                                    let progress = min(abs(dragX) / (cardW * 0.95), 1)
+                                    gameCard(games[wrapped(index + (dragX < 0 ? 1 : -1))],
+                                             w: cardW, h: cardH)
+                                        .scaleEffect(0.96 + 0.04 * progress)
+                                        .offset(y: 16 * (1 - progress))
+                                        .rotationEffect(.degrees(-2.2 * Double(1 - progress)))
+                                        .opacity(0.95 + 0.05 * progress)
+                                }
                             }
                             gameCard(game, w: cardW, h: cardH)
-                                .offset(x: dragX).rotationEffect(.degrees(Double(dragX) / 18))
-                                .gesture(DragGesture(minimumDistance: 12)
-                                    .onChanged { dragX = $0.translation.width }
+                                .scaleEffect(landscape ? 1
+                                             : 1 - min(abs(dragX) / (cardW * 0.95), 1) * 0.03)
+                                .offset(x: landscape ? 0 : dragX)
+                                .rotationEffect(.degrees(landscape ? 0
+                                    : Double(min(max(dragX / cardW, -0.3), 0.3)) * 32))
+                                .gesture(DragGesture(minimumDistance: 8)
+                                    .onChanged { if !landscape { dragX = $0.translation.width } }
                                     .onEnded { v in
-                                        if abs(v.translation.width) > 64 || abs(v.predictedEndTranslation.width) > 220 {
+                                        if !landscape
+                                            && (abs(v.translation.width) >= max(64, cardW * 0.3)
+                                                || abs(v.predictedEndTranslation.width) >= max(64, cardW * 0.3)) {
                                             move(v.translation.width < 0 ? 1 : -1)
                                         }
                                         withAnimation(.spring()) { dragX = 0 }
@@ -48,27 +96,42 @@ struct GamesView: View {
                                 .onTapGesture { start(game) }
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: cardH + 50)
+                        .frame(height: cardH + (landscape ? 24 : 50))
                         dots.padding(.top, 4)
-                        pager(game: game, cardW: cardW, screenW: geo.size.width)
-                            .padding(.top, 6)
+                        if !landscape {
+                            pager(game: game, cardW: cardW, screenW: geo.size.width)
+                                .padding(.top, 6)
+                        }
                     } else {
                         emptyCard(w: cardW, h: cardH)
                             .frame(maxWidth: .infinity)
-                            .frame(height: cardH + 50)
+                            .frame(height: cardH + (landscape ? 24 : 50))
                     }
-                    Text(statusText).font(.system(size: 10.5))
-                        .foregroundStyle(Theme.textTertiary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 8).padding(.top, 8)
+                    if !landscape {
+                        Text(statusText).font(.system(size: 10.5))
+                            .foregroundStyle(Theme.textTertiary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 8).padding(.top, 8)
+                    }
                 }
-                .padding(.horizontal, 22).padding(.top, 24).padding(.bottom, 132)
-                .frame(maxWidth: 760)
+                .padding(.horizontal, 22)
+                .padding(.top, landscape ? 8 : 24).padding(.bottom, 132)
+                .frame(maxWidth: landscape ? 1100 : 760)
                 .frame(maxWidth: .infinity)
             }
         }
         .fullScreenCover(item: $room) { p in RoomHostView(presentation: p) }
+        .onChange(of: games.count) { _, count in
+            if count > 0 && index >= count { index = count - 1 }
+        }
+    }
+
+    func sideCard(_ game: GameItem, w: CGFloat, h: CGFloat, offsetX: CGFloat) -> some View {
+        gameCard(game, w: w, h: h)
+            .scaleEffect(0.9).opacity(0.72)
+            .offset(x: offsetX)
+            .onTapGesture { start(game) }
     }
 
     /// 圆点窗口：最多 9 个跟随当前位滑动。安卓全量圆点靠父布局裁剪，
@@ -90,14 +153,14 @@ struct GamesView: View {
 
     func pager(game: GameItem, cardW: CGFloat, screenW: CGFloat) -> some View {
         HStack(spacing: 0) {
-            GlassIconButton(systemImage: "chevron.left", label: "上一款游戏") { move(-1) }
+            AlignedIconButton(systemImage: "chevron.left", label: "上一款游戏") { move(-1) }
             VStack(spacing: 2) {
                 Text(game.label).font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Theme.textPrimary).lineLimit(1)
                 Text("\(index + 1) / \(games.count)").font(.system(size: 10))
                     .foregroundStyle(Theme.textTertiary)
             }.frame(maxWidth: .infinity)
-            GlassIconButton(systemImage: "chevron.right", label: "下一款游戏") { move(1) }
+            AlignedIconButton(systemImage: "chevron.right", label: "下一款游戏") { move(1) }
         }
         // 整行宽度跟着卡牌走（安卓 pagerWidth = min(屏宽-44, 卡宽+104)）
         .frame(width: min(screenW - 44, cardW + 104))

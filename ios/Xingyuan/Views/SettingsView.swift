@@ -58,17 +58,24 @@ struct SettingsView: View {
                 theme.avatarData = data; app.showToast("头像已更新")
             }
         }
-        .alert("断开并清除？", isPresented: $confirmDisconnect) {
-            Button("取消", role: .cancel) {}
-            Button("清除", role: .destructive) { disconnect() }
-        } message: {
-            Text("将停止位置共享，尝试关闭服务端会话，并清除本机令牌、地址、用户 ID 和设备标识。")
+        .sheet(isPresented: $confirmDisconnect) {
+            GlassSheetContainer(
+                title: "断开并清除？",
+                messages: ["将停止位置共享，尝试关闭服务端会话，并清除本机令牌、地址、用户 ID 和设备标识。"]
+            ) {
+                EmptyView()
+            } buttons: {
+                HStack(spacing: 16) {
+                    AlignedGlassButton(title: "取消", style: .secondary) { confirmDisconnect = false }
+                    AlignedGlassButton(title: "清除") { disconnect(); confirmDisconnect = false }
+                }
+            }
         }
     }
 
     // 连接状态卡：accent soft 底 + strokeStrong 描边，内边距 14/13（安卓 buildConnectionStatusCard）
     var connectionCard: some View {
-        GlassCard(padding: 0, tint: Theme.accent.opacity(46.0 / 255),
+        GlassCard(padding: 0, tint: Theme.accent.opacity(theme.isLight ? 36.0 / 255 : 46.0 / 255),
                   stroke: theme.palette.glassStrokeStrong) {
             VStack(alignment: .leading, spacing: 0) {
                 Button { withAnimation { expanded.toggle() } } label: {
@@ -85,7 +92,7 @@ struct SettingsView: View {
                         Spacer()
                         Text("›").font(.system(size: 20)).foregroundStyle(Theme.textSecondary)
                     }.contentShape(Rectangle())
-                }.buttonStyle(PressScaleStyle())
+                }.buttonStyle(AndroidPressScale(scale: 0.985))
                 if expanded {
                     VStack(spacing: 0) {
                         TextField("例如 http://电脑组网 IP:6322", text: $baseUrl)
@@ -100,8 +107,8 @@ struct SettingsView: View {
                             .foregroundStyle(Theme.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 12).padding(.bottom, 8)
-                        GlassButton(title: busy ? "正在配对…" : app.paired ? "使用新令牌重新配对" : "配对并同步",
-                                    enabled: !busy, height: 50) { pair() }
+                        AlignedGlassButton(title: busy ? "正在配对…" : app.paired ? "使用新令牌重新配对" : "配对并同步",
+                                           enabled: !busy, height: 50) { pair() }
                     }
                 }
                 Button { showHelp = true } label: {
@@ -109,6 +116,7 @@ struct SettingsView: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(Theme.accentStrong)
                 }
+                .buttonStyle(AndroidPressScale(scale: 0.97))
                 .padding(.top, 12).padding(.bottom, 2)
             }
             .padding(.horizontal, 14).padding(.vertical, 13)
@@ -120,26 +128,28 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 SectionLabel(title: "陪伴形象")
                 HStack(spacing: 0) {
-                    AvatarView(size: 52)
                     Button { editName = true } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(app.botName).font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(Theme.textPrimary)
-                            Text(app.paired ? app.nameSource : "配对后可与陪伴插件同步")
-                                .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                                .multilineTextAlignment(.leading)
-                        }
-                    }.padding(.leading, 14)
+                        HStack(spacing: 14) {
+                            AvatarView(size: 52)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(app.botName).font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(Theme.textPrimary)
+                                Text(app.paired ? app.nameSource : "配对后可与陪伴插件同步")
+                                    .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(AndroidPressScale(scale: 0.98, rippleRadius: 12))
                     Spacer()
                     Button { pickAvatar = true } label: {
                         Text("换头像").font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Theme.accentStrong)
                             .padding(.horizontal, 11).padding(.vertical, 7)
-                    }
+                    }.buttonStyle(AndroidPressScale(scale: 0.96))
                 }
                 .padding(12)
                 if theme.avatarData != nil {
-                    GlassButton(title: "清除本机设置", style: .secondary) {
+                    AlignedGlassButton(title: "清除本机设置", style: .secondary) {
                         theme.avatarData = nil
                         app.showToast("已清除本机设置，回到陪伴插件配置")
                         Task { await app.refreshStatus() }
@@ -168,7 +178,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .frame(minHeight: 52).contentShape(Rectangle())
-            }.buttonStyle(PressScaleStyle())
+            }.buttonStyle(AndroidPressScale(scale: 0.985, rippleRadius: 12))
             Button { showBackground = true } label: {
                 HStack(spacing: 0) {
                     Text("日间 / 夜间背景").font(.system(size: 14.5))
@@ -181,7 +191,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .frame(minHeight: 52).contentShape(Rectangle())
-            }.buttonStyle(PressScaleStyle())
+            }.buttonStyle(AndroidPressScale(scale: 0.985, rippleRadius: 12))
             HStack(spacing: 0) {
                 Text("明暗").font(.system(size: 14.5)).foregroundStyle(Theme.textPrimary)
                 Spacer()
@@ -211,7 +221,7 @@ struct SettingsView: View {
     // 功能卡：位置共享开关行 + 活动备注 + 常用地点（安卓 locationCard + locationShareCard）
     var locationCard: some View {
         SettingsCard { VStack(spacing: 0) {
-            VStack(spacing: 0) {
+            GlassCard(padding: 0) { VStack(spacing: 0) {
                 switchRow(title: "前台共享位置",
                           subtitle: loc.continuousSharing ? "持续共享运行中 · 前台与后台均在上报"
                               : "应用打开期间向 Bot 上报当前位置",
@@ -227,6 +237,7 @@ struct SettingsView: View {
                           disabled: false)
             }
             .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 14)
+            }
             SectionLabel(title: "活动备注")
             TextField("例如 开会中（不参与位置判断）", text: $store.customNote).glassField()
                 .padding(.bottom, 10)
@@ -247,12 +258,9 @@ struct SettingsView: View {
                     .multilineTextAlignment(.leading)
             }
             Spacer()
-            Toggle("", isOn: isOn).labelsHidden()
-                .tint(Theme.accent)
-                .disabled(disabled)
+            AndroidSwitch(isOn: isOn, disabled: disabled, label: title)
         }
         .padding(.vertical, 10)
-        .opacity(disabled ? 0.45 : 1)
     }
     var activityCard: some View {
         SettingsCard { VStack(spacing: 0) {
@@ -262,13 +270,13 @@ struct SettingsView: View {
                             : "默认关闭；不读取截图、窗口标题或消息内容",
                         icon: "chart.bar.fill", iconTint: Theme.accentStrong,
                         chevron: false) {
-                Toggle("", isOn: $activityShare).labelsHidden().tint(Theme.accent)
+                AndroidSwitch(isOn: $activityShare, label: "手机活动摘要").padding(.leading, 10)
             }
             SettingsRow(title: "活动摘要隐私模式",
                         subtitle: "开启时敏感应用匿名；关闭后上报完整应用名称和标识",
-                        icon: "lock.fill", iconTint: Theme.accentStrong,
+                        icon: "lock.fill", iconTint: Theme.accentStrong.opacity(200.0 / 255),
                         chevron: false) {
-                Toggle("", isOn: $activityPrivacy).labelsHidden().tint(Theme.accent)
+                AndroidSwitch(isOn: $activityPrivacy, label: "活动摘要隐私模式").padding(.leading, 10)
             }
             SettingsRow(title: "屏幕共享",
                         subtitle: "iOS 版不支持手机屏幕共享（占位）",
@@ -338,17 +346,16 @@ struct EditNameView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     var body: some View {
-        ZStack { GlassBackground()
-            VStack(spacing: 14) {
-                Text("修改称呼").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                TextField("给 TA 起个名字", text: $name).glassField()
-                HStack(spacing: 12) {
-                    GlassButton(title: "取消", style: .secondary) { dismiss() }
-                    GlassButton(title: "保存") { save() }
-                }
-                Spacer()
-            }.padding(22)
-        }.onAppear { name = app.botName }
+        // 安卓 editCompanionName：GlassSheet 标题 + 输入框，negative 取消 + positive 保存
+        GlassSheetContainer(title: "修改称呼") {
+            TextField("给 TA 起个名字", text: $name).glassField()
+        } buttons: {
+            HStack(spacing: 16) {
+                AlignedGlassButton(title: "取消", style: .secondary) { dismiss() }
+                AlignedGlassButton(title: "保存") { save() }
+            }
+        }
+        .onAppear { name = app.botName }
     }
     func save() {
         let trimmed = String(name.trimmingCharacters(in: .whitespaces).prefix(12))
@@ -376,42 +383,48 @@ struct ThemePickerView: View {
     @ObservedObject var theme = ThemeStore.shared
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        ZStack { GlassBackground()
-            ScrollView { VStack(alignment: .leading, spacing: 14) {
-                Text("选择主题").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                HStack {
-                    Text("明暗").font(.system(size: 14.5)).foregroundStyle(Theme.textPrimary)
+        // 安卓 chooseTheme：明暗行（13 粗 secondary，下距 6）+ 主题行
+        // （padding 10、色板 30 圆角 15、名 15、提示 11 tertiary、选中圆点 10），
+        // 行无卡底；negative 完成。
+        GlassSheetContainer(title: "选择主题") {
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Text("明暗").font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Theme.textSecondary)
                     Spacer()
                     ModeChips(mode: $theme.mode)
-                }
+                }.padding(.bottom, 6)
                 ForEach(Array(Theme.styleKeys.enumerated()), id: \.offset) { i, key in
                     let p = Theme.palette(style: key, light: theme.mode == "light" && Theme.lightCapable.contains(key))
                     Button { theme.style = key } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 0) {
                             RoundedRectangle(cornerRadius: 15, style: .continuous)
                                 .fill(LinearGradient(colors: p.bg,
                                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                                 .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous)
                                     .strokeBorder(p.strokeRgb.opacity(90.0 / 255), lineWidth: 1))
-                                .frame(width: 44, height: 44)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(Theme.styleLabels[i]).foregroundStyle(Theme.textPrimary)
+                                .frame(width: 30, height: 30)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(Theme.styleLabels[i])
+                                    .font(.system(size: 15, weight: theme.style == key ? .bold : .regular))
+                                    .foregroundStyle(Theme.textPrimary)
                                 if theme.mode == "light" && !Theme.lightCapable.contains(key) {
-                                    Text("该主题暂只有深色").font(.caption).foregroundStyle(Theme.textSecondary)
+                                    Text("该主题暂只有深色").font(.system(size: 11))
+                                        .foregroundStyle(Theme.textTertiary)
                                 }
-                            }
+                            }.padding(.leading, 14)
                             Spacer()
-                            if theme.style == key {
-                                Circle().fill(Theme.accent).frame(width: 10, height: 10)
-                            }
-                        }.padding(.horizontal, 12).padding(.vertical, 8)
-                            .frame(minHeight: 58)
-                            .background(GlassSurfaceBackground(
-                                cornerRadius: 14, tint: theme.palette.glassFillSubtle))
-                    }
+                            Circle().fill(theme.style == key ? p.accent : Color.clear)
+                                .frame(width: 10, height: 10)
+                        }
+                        .padding(10)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
-                GlassButton(title: "完成") { dismiss() }
-            }.padding(22) }
+            }
+        } buttons: {
+            AlignedGlassButton(title: "完成", style: .secondary) { dismiss() }
+                .padding(.trailing, 8)
         }
     }
 }
@@ -423,15 +436,19 @@ struct BackgroundPickerView: View {
     @State private var pickingLight: Bool?
     @State private var crop: (UIImage, Bool)?
     var body: some View {
-        ZStack { GlassBackground()
-            VStack(alignment: .leading, spacing: 14) {
-                Text("自定义背景").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                Text("为日间和夜间模式分别选择图片。图片只保存在本机，失效或无法读取时会自动回到主题渐变。")
-                    .font(.footnote).foregroundStyle(Theme.textSecondary)
-                row(light: true); row(light: false)
-                GlassButton(title: "完成") { dismiss() }
-                Spacer()
-            }.padding(22)
+        // 安卓 chooseBackgrounds：message + 两行（padding 上下 7、无卡底，
+        // 标题 14.5、副 11.5 secondary、选择/恢复 secondary 高 44 wrap 宽），negative 完成。
+        GlassSheetContainer(
+            title: "自定义背景",
+            messages: ["为日间和夜间模式分别选择图片。图片只保存在本机，失效或无法读取时会自动回到主题渐变。"]
+        ) {
+            VStack(spacing: 0) {
+                row(light: true)
+                row(light: false)
+            }
+        } buttons: {
+            AlignedGlassButton(title: "完成", style: .secondary) { dismiss() }
+                .padding(.trailing, 8)
         }
         .sheet(isPresented: Binding(get: { pickingLight != nil },
                                      set: { if !$0 { pickingLight = nil } })) {
@@ -448,19 +465,22 @@ struct BackgroundPickerView: View {
         }
     }
     func row(light: Bool) -> some View {
-        GlassCard { HStack {
+        HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(light ? "日间背景" : "夜间背景").foregroundStyle(Theme.textPrimary)
+                Text(light ? "日间背景" : "夜间背景").font(.system(size: 14.5))
+                    .foregroundStyle(Theme.textPrimary)
                 Text((light ? theme.wallpaperLight : theme.wallpaperDark) != nil
                      ? "已使用自定义图片" : "跟随主题渐变")
-                    .font(.footnote).foregroundStyle(Theme.textSecondary)
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
             }
             Spacer()
-            Button("选择") { pickingLight = light }.foregroundStyle(Theme.accent)
-            Button("恢复") {
+            AlignedGlassButton(title: "选择", style: .secondary, height: 44, expands: false) {
+                pickingLight = light
+            }
+            AlignedGlassButton(title: "恢复", style: .secondary, height: 44, expands: false) {
                 if light { theme.wallpaperLight = nil } else { theme.wallpaperDark = nil }
-            }.foregroundStyle(Theme.textSecondary)
-        } }
+            }
+        }.padding(.vertical, 7)
     }
 }
 
@@ -518,7 +538,7 @@ struct SettingsRow<Control: View>: View {
         .contentShape(Rectangle())
         Group {
             if let action {
-                Button(action: action) { row }.buttonStyle(PressScaleStyle())
+                Button(action: action) { row }.buttonStyle(AndroidPressScale(scale: 0.985, rippleRadius: 12))
             } else {
                 row
             }
@@ -536,12 +556,14 @@ extension SettingsRow where Control == EmptyView {
     }
 }
 
-/// 安卓 modeSwitchRow：深色/浅色分段胶囊，选中 accent soft 底 + strokeStrong 描边
+/// 安卓 modeSwitchRow：深色/浅色分段胶囊，每片 marginStart 6、padding 18/8、
+/// 圆角 28；选中 accent.soft（深 46 / 浅 36）+ strokeStrong，未选中 fillSubtle + stroke，
+/// 字 13，选中粗 accentStrong、未选中 secondary。无按压缩放。
 struct ModeChips: View {
     @Binding var mode: String
     @ObservedObject var theme = ThemeStore.shared
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             chip("dark", "深色")
             chip("light", "浅色")
         }
@@ -553,10 +575,14 @@ struct ModeChips: View {
             Text(label).font(.system(size: 13, weight: selected ? .bold : .regular))
                 .foregroundStyle(selected ? Theme.accentStrong : Theme.textSecondary)
                 .padding(.horizontal, 18).padding(.vertical, 8)
-                .background(selected ? Theme.accent.opacity(46.0 / 255) : p.glassFillSubtle,
-                            in: Capsule())
-                .overlay(Capsule().strokeBorder(
-                    selected ? p.glassStrokeStrong : p.glassStroke, lineWidth: 1))
-        }.buttonStyle(PressScaleStyle())
+                .background(selected
+                            ? Theme.accent.opacity(theme.isLight ? 36.0 / 255 : 46.0 / 255)
+                            : p.glassFillSubtle,
+                            in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .strokeBorder(selected ? p.glassStrokeStrong : p.glassStroke, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }.buttonStyle(.plain)
+        .padding(.leading, 6)
     }
 }

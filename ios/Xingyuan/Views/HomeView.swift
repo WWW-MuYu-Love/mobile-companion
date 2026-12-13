@@ -27,39 +27,43 @@ struct HomeView: View {
                     Text(greeting).font(.system(size: 27, weight: .bold)).tracking(0.27)
                         .foregroundStyle(Theme.textPrimary)
                     Spacer()
-                    GlassIconButton(systemImage: "arrow.clockwise", label: "刷新连接状态") { refresh() }
+                    AlignedIconButton(systemImage: "arrow.clockwise", label: "刷新连接状态") { refresh() }
                 }
                 Text(dateText).font(.system(size: 12)).foregroundStyle(Theme.textTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 4)
-                // 连接状态主卡：呼吸光环头像 + 状态药丸（安卓 hero）
-                Button { app.showConnectWizard = true } label: {
-                    GlassCard(padding: 0) {
-                        HStack(spacing: 0) {
-                            ZStack {
-                                BreathingHalo()
-                                AvatarView(size: 62)
-                            }.frame(width: 84, height: 78)
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text("你的陪伴空间").font(.system(size: 18, weight: .bold))
-                                    .foregroundStyle(Theme.textPrimary)
-                                Text("和 Bot 保持连接 · 随时回来歇歇").font(.system(size: 12))
-                                    .foregroundStyle(Theme.textSecondary)
-                                    .padding(.top, 3)
-                                Button { showHelp = true } label: {
-                                    Text(app.homeStatus)
-                                        .font(.system(size: 12, weight: .bold))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 12).padding(.vertical, 7)
-                                        .background(toneColors.bg, in: Capsule())
-                                        .foregroundStyle(toneColors.text)
-                                }.padding(.top, 10)
-                            }.padding(.leading, 14)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 18).padding(.vertical, 16)
+                // 连接状态主卡：呼吸光环头像 + 状态药丸（安卓 hero，整卡可点、无按压缩放，
+                // 药丸独立可点看排查；药丸是圆角 20 玻璃面不是胶囊）
+                GlassCard(padding: 0) {
+                    HStack(spacing: 0) {
+                        ZStack {
+                            BreathingHalo()
+                            AvatarView(size: 62)
+                        }.frame(width: 84, height: 78)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("你的陪伴空间").font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(Theme.textPrimary)
+                            Text("和 Bot 保持连接 · 随时回来歇歇").font(.system(size: 12))
+                                .foregroundStyle(Theme.textSecondary)
+                                .padding(.top, 3)
+                            Button { showHelp = true } label: {
+                                Text(app.homeStatus)
+                                    .font(.system(size: 12, weight: .bold))
+                                    .lineLimit(1).truncationMode(.tail)
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .background(GlassSurfaceBackground(
+                                        cornerRadius: 20, tint: toneColors.bg))
+                                    .foregroundStyle(toneColors.text)
+                            }.buttonStyle(.plain)
+                            .accessibilityLabel("连接状态，点按查看原因和解决方法")
+                            .padding(.top, 10)
+                        }.padding(.leading, 14)
+                        Spacer(minLength: 0)
                     }
-                }.buttonStyle(PressScaleStyle())
+                    .padding(.horizontal, 18).padding(.vertical, 16)
+                    .contentShape(Rectangle())
+                    .onTapGesture { app.showConnectWizard = true }
+                }
                 .padding(.top, 16)
                 SectionLabel(title: "快捷开始")
                 ActionCard(icon: "video.fill", title: "视频通话",
@@ -89,7 +93,9 @@ struct HomeView: View {
                             .padding(.horizontal, 11).padding(.vertical, 5)
                             .background(GlassSurfaceBackground(
                                 cornerRadius: 20, tint: Theme.accent.opacity(34.0 / 255)))
-                    }.padding(.trailing, 4)
+                    }.buttonStyle(.plain)
+                    .accessibilityLabel("刷新连接状态")
+                    .padding(.trailing, 4)
                 }
                 // 能力芯片半宽（安卓 capabilityRow 单芯片占一格）
                 HStack(spacing: 10) {
@@ -133,15 +139,26 @@ struct ConnectionHelpView: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        ZStack { GlassBackground()
-            ScrollView { VStack(alignment: .leading, spacing: 14) {
-                Text("连接排查").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                Text("当前问题：\(app.connectionText)").foregroundStyle(Theme.error)
-                Text("同一局域网 / Tailscale、ZeroTier：填写电脑组网 IP，例如 http://100.x.x.x:6322。\n\n跨网络或公网：使用 HTTPS 反向代理或安全隧道。\n\n仅本机测试：127.0.0.1 只能电脑本机访问，手机不能填写；0.0.0.0 也不是手机连接地址。\n\n一起功能一直连接中：确认填写的是移动网关地址和端口（不是 Together 直连端口），并确认陪伴插件的共同房间已启用。")
-                    .foregroundStyle(Theme.textSecondary)
-                GlassButton(title: "立即刷新") { Task { await app.refreshStatus() }; dismiss() }
-                GlassButton(title: "关闭", style: .secondary) { dismiss() }
-            }.padding(22) }
+        // 安卓 showConnectionHelp：neutral 立即刷新 + negative 关闭，
+        // 入栈顺序决定最终排布为 关闭 | 立即刷新，两者都是 secondaryButton。
+        GlassSheetContainer(
+            title: "连接排查",
+            messages: (app.connectionText.isEmpty ? []
+                       : ["当前问题：\(app.connectionText)\n\n"])
+                + ["同一局域网 / Tailscale、ZeroTier：填写电脑组网 IP，例如 http://100.x.x.x:6322。\n\n"
+                   + "跨网络或公网：使用 HTTPS 反向代理或安全隧道。\n\n"
+                   + "仅本机测试：127.0.0.1 只能电脑本机访问，手机不能填写；0.0.0.0 也不是手机连接地址。\n\n"
+                   + "一起功能一直连接中：确认填写的是移动网关地址和端口（不是 Together 直连端口），"
+                   + "服务端已开启统一房间代理，一起房间服务和实时共处模型正在运行。修改后重启网关并重新打开房间。"]
+        ) {
+            EmptyView()
+        } buttons: {
+            HStack(spacing: 16) {
+                AlignedGlassButton(title: "关闭", style: .secondary) { dismiss() }
+                AlignedGlassButton(title: "立即刷新", style: .secondary) {
+                    Task { await app.refreshStatus() }; dismiss()
+                }
+            }
         }
     }
 }

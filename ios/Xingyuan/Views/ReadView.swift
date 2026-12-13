@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 
 struct BookItem: Identifiable { var id: String; var title: String; var author: String; var chapters: Int }
-struct ReadMessage: Identifiable { let id = UUID(); var text: String; var isBot: Bool; var selected: String = "" }
+struct ReadMessage: Identifiable { let id = UUID(); var text: String; var isBot: Bool; var selected: String = ""; var pageRef: String = "" }
 
 /// 一起读原生阅读器：书架/目录/设置/一起聊/无剧透，对齐 NativeReadActivity 协议。
 @MainActor
@@ -125,7 +125,7 @@ final class ReadSession: NSObject, ObservableObject {
             var text = m["text"] as? String ?? ""
             if text.isEmpty { text = deltaBuffer }
             deltaBuffer = ""
-            if !text.isEmpty { messages.append(ReadMessage(text: text, isBot: true)) }
+            if !text.isEmpty { messages.append(ReadMessage(text: text, isBot: true, pageRef: "第 \(currentPage) 页")) }
         case "error":
             statusText = m["message"] as? String ?? "房间返回了一个错误"
         default: break
@@ -159,17 +159,26 @@ final class ReadSession: NSObject, ObservableObject {
     }
 }
 
+/// 一起读界面对齐 NativeReadActivity.kt：
+/// 正文纸面全屏（列边距 24/84/24/180）、顶/底控件浮岛（圆角 28、
+/// strongSurfaceTint，默认隐藏、点正文切换）、一起聊侧边签、
+/// 陪读条（圆角 20、底距 84）、划词提问条、双页指示点、
+/// 历史页玻璃面板（边距 12、圆角 26）、书架抽屉、阅读设置底面板。
 struct ReadView: View {
     var roomUrl: String
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject var theme = ThemeStore.shared
     @StateObject private var session = ReadSession()
     @State private var showChat = false
     @State private var showShelf = false
     @State private var showSettings = false
+    @State private var chromeVisible = false
+    @State private var dragFraction: Double?
     @State private var selectedPara: String?
     @State private var askInput = ""
     @State private var chatInput = ""
+    @State private var searchText = ""
     @State private var noSpoiler = true
     @State private var reading = false
     @AppStorage("reader_font_size") private var fontSize = 18.0
@@ -178,22 +187,64 @@ struct ReadView: View {
     @AppStorage("reader_paper") private var paper = "夜墨"
     @AppStorage("reader_auto_scroll") private var autoScroll = false
     @AppStorage("reader_eye_filter") private var eyeFilter = false
-    @AppStorage("reader_volume_page") private var volumePage = false
+    // 安卓 volume_keys 默认开
+    @AppStorage("reader_volume_page") private var volumePage = true
     private let synthesizer = AVSpeechSynthesizer()
 
-    var paperColors: (Color, Color) {
+    /// 安卓 papers：(底, 正文, 弱化) 三色逐值对齐
+    var paperColors: (bg: Color, text: Color, muted: Color) {
         switch paper {
-        case "宣纸": return (Color(red: 0.96, green: 0.93, blue: 0.86), Color(red: 0.2, green: 0.18, blue: 0.15))
-        case "暖杏": return (Color(red: 0.98, green: 0.90, blue: 0.80), Color(red: 0.25, green: 0.18, blue: 0.12))
-        case "松绿": return (Color(red: 0.85, green: 0.92, blue: 0.86), Color(red: 0.12, green: 0.22, blue: 0.16))
-        default: return (Color(red: 0.08, green: 0.09, blue: 0.12), Color.white.opacity(0.92))
+        case "宣纸": return (Theme.rgb(247, 244, 236), Theme.rgb(38, 34, 30), Theme.rgb(120, 112, 102))
+        case "暖杏": return (Theme.rgb(245, 235, 220), Theme.rgb(52, 40, 28), Theme.rgb(130, 112, 94))
+        case "松绿": return (Theme.rgb(237, 242, 234), Theme.rgb(30, 44, 34), Theme.rgb(108, 124, 110))
+        default: return (Theme.rgb(18, 25, 28), Theme.rgb(226, 236, 238), Theme.rgb(160, 180, 188))
         }
     }
+    /// 安卓 lineSpacings 倍率：紧凑 1.6 / 舒适 1.9 / 宽松 2.2
+    var lineSpacingMultiple: Double {
+        lineSpacing == "紧凑" ? 1.6 : lineSpacing == "宽松" ? 2.2 : 1.9
+    }
+    var effectiveChapterCount: Int {
+        session.chapterCount > 0 ? session.chapterCount : max(session.chapters.count, 1)
+    }
+    /// 安卓进度百分比：(章序号 + 章内比例) / 总章数；未推送书库时为初始 31%
+    var progressPercent: Int {
+        guard session.chapterCount > 0 else { return 31 }
+        let value = Double(session.chapterIndex) / Double(max(session.chapterCount, 1)) * 100
+        return min(max(Int(value), 0), 100)
+    }
+    var chapterHeading: (index: String, title: String) {
+        let parts = session.chapterTitle.components(separatedBy: " · ")
+        if parts.count >= 2 {
+            return (parts[0], parts.dropFirst().joined(separator: " · "))
+        }
+        return ("第 \(session.chapterIndex + 1) 章", session.chapterTitle)
+    }
+
     var body: some View {
         ZStack {
-            paperColors.0.ignoresSafeArea()
-            if eyeFilter { Color.orange.opacity(0.08).ignoresSafeArea() }
-            if showChat { chatPage } else { readPage }
+            if showChat {
+                GlassBackground()
+                historyPage
+                    .padding(12)
+            } else {
+                readPage
+            }
+            // 双页指示点：顶部居中，活动 18×6 accent、静止 6×6 tertiary、间距 5
+            VStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    Capsule()
+                        .fill(showChat ? Theme.textTertiary : theme.palette.accent)
+                        .frame(width: showChat ? 6 : 18, height: 6)
+                    Capsule()
+                        .fill(showChat ? theme.palette.accent : Theme.textTertiary)
+                        .frame(width: showChat ? 18 : 6, height: 6)
+                }
+                .animation(.easeOut(duration: 0.16), value: showChat)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 64)
+            .allowsHitTesting(false)
         }
         .gesture(DragGesture(minimumDistance: 40).onEnded { v in
             if v.translation.width < -60 { withAnimation { showChat = true } }
@@ -201,216 +252,671 @@ struct ReadView: View {
         })
         .onAppear { session.connect(roomUrl: roomUrl) }
         .onDisappear { session.leave(); synthesizer.stopSpeaking(at: .immediate) }
+        .onChange(of: session.statusText) { _, text in
+            // 安卓错误走 toast，不在正文里占一行
+            if !text.isEmpty { app.showToast(text) }
+        }
         .sheet(isPresented: $showShelf) { shelf }
         .sheet(isPresented: $showSettings) { readerSettings }
     }
+
+    // MARK: - 阅读页
+
     var readPage: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Button("返回") { dismiss() }
-                Spacer()
-                VStack(spacing: 1) {
-                    Text(session.bookTitle).font(.headline)
-                    Text("\(app.botName)正陪你读这一章").font(.caption).opacity(0.7)
-                }
-                Spacer()
-                Button("目录") { showShelf = true }
-                Button("设置") { showSettings = true }
-            }.foregroundStyle(paperColors.1)
-            Text(session.chapterTitle).font(.title3.bold()).foregroundStyle(paperColors.1)
-            if !session.statusText.isEmpty {
-                Text(session.statusText).font(.footnote).foregroundStyle(Theme.error)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+        ZStack {
+            paperColors.bg.ignoresSafeArea()
+            if eyeFilter { Color.orange.opacity(0.08).ignoresSafeArea() }
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(chapterHeading.index)
+                        .font(.system(size: 12.5))
+                        .tracking(1)
+                        .foregroundStyle(paperColors.muted)
+                    Text(chapterHeading.title)
+                        .font(.system(size: 21, weight: .bold))
+                        .foregroundStyle(paperColors.text)
+                        .padding(.top, 6)
+                        .padding(.bottom, 18)
                     ForEach(Array(session.paragraphs.enumerated()), id: \.offset) { i, para in
                         Text(para)
                             .font(fontName == "宋体" ? .system(size: fontSize, design: .serif)
-                                  : fontName == "黑体" ? .system(size: fontSize, weight: .medium)
                                   : .system(size: fontSize))
-                            .lineSpacing(lineSpacing == "紧凑" ? 4 : lineSpacing == "宽松" ? 14 : 9)
-                            .foregroundStyle(paperColors.1)
-                            .padding(6)
-                            .background(selectedPara == para ? Theme.accent.opacity(0.25) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 8))
+                            .tracking(fontSize * 0.01)
+                            .lineSpacing(fontSize * (lineSpacingMultiple - 1))
+                            .foregroundStyle(selectedPara == para
+                                             ? theme.palette.accentStrong : paperColors.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 14)
+                            .background(selectedPara == para
+                                        ? theme.palette.accent.opacity(34.0 / 255) : Color.clear)
                             .onLongPressGesture {
                                 selectedPara = para
+                                askInput = ""
                                 session.currentPage = i + 1
                                 session.sendProgress(paragraph: i)
                             }
                     }
-                }.padding(.horizontal, 6)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 84)
+                .padding(.bottom, 180)
             }
-            if let selectedPara {
-                GlassCard {
-                    VStack(spacing: 8) {
-                        Text("已选段落：\(String(selectedPara.prefix(60)))…")
-                            .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(2)
-                        HStack(spacing: 10) {
-                            TextField("就这段问点什么", text: $askInput).glassField()
-                            Button("发送") {
-                                session.ask(askInput, selected: selectedPara)
-                                askInput = ""; showChat = true
-                            }.foregroundStyle(Theme.accent).disabled(askInput.isEmpty)
-                            Button("关闭") { self.selectedPara = nil }.foregroundStyle(Theme.textSecondary)
-                        }
-                    }
+            .simultaneousGesture(TapGesture().onEnded {
+                if selectedPara == nil {
+                    withAnimation(.easeOut(duration: 0.24)) { chromeVisible.toggle() }
+                }
+            })
+            // 一起聊侧边签：右中、右距 6，控件浮岛出现时淡出
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                chatHint
+                    .opacity(chromeVisible ? 0 : 1)
+                    .allowsHitTesting(!chromeVisible)
+            }
+            .padding(.trailing, 6)
+            VStack(spacing: 0) {
+                topChrome
+                    .opacity(chromeVisible ? 1 : 0)
+                    .offset(y: chromeVisible ? 0 : -12)
+                    .allowsHitTesting(chromeVisible)
+                Spacer(minLength: 0)
+                if let selectedPara {
+                    selectionBar(selectedPara)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 24)
+                } else {
+                    coReadBar
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 12)
+                    bottomChrome
+                        .opacity(chromeVisible ? 1 : 0)
+                        .offset(y: chromeVisible ? 0 : 12)
+                        .allowsHitTesting(chromeVisible)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 24)
                 }
             }
-            HStack(spacing: 10) {
-                AvatarView(size: 34)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(app.botName).font(.footnote.weight(.semibold)).foregroundStyle(paperColors.1)
-                    Text("已同步至 \(session.currentPage) 页 · \(noSpoiler ? "无剧透护栏已开启" : "护栏已关闭，可能会剧透")")
-                        .font(.caption).foregroundStyle(paperColors.1.opacity(0.7))
-                }
-                Spacer()
-                Button("一\n起\n聊") { withAnimation { showChat = true } }
-                    .font(.caption).foregroundStyle(Theme.accent)
-            }
-            HStack(spacing: 16) {
-                Button("上一章") { session.requestChapter(session.chapterIndex - 1) }
-                Button("亮度") { app.showToast("亮度已交由系统调节") }
-                Button(reading ? "暂停朗读" : "朗读") { toggleRead() }
-                Button("书签") { app.showToast("已在这一页插上书签") }
-                Button("下一章") { session.requestChapter(session.chapterIndex + 1) }
-            }.font(.footnote).foregroundStyle(paperColors.1)
-            VStack(spacing: 2) {
+            .animation(.easeOut(duration: 0.24), value: chromeVisible)
+        }
+    }
+
+    /// 顶部浮岛：边距 12/顶 52、圆角 28、内边距 12/8
+    private var topChrome: some View {
+        HStack(spacing: 0) {
+            AndroidTextAction(title: "返回") { dismiss() }
+            Text(session.bookTitle)
+                .font(.system(size: 14.5, weight: .bold))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .padding(.leading, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            AndroidTextAction(title: "目录") { showShelf = true }
+            AndroidTextAction(title: "设置") { showSettings = true }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(GlassSurfaceBackground(
+            cornerRadius: 28,
+            tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+        .padding(.horizontal, 12)
+        .padding(.top, 52)
+    }
+
+    /// 底部浮岛：进度行 + 五入口等分行，圆角 28、内边距 10/8
+    private var bottomChrome: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text("进度")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(Theme.textSecondary)
                 Slider(value: Binding(
-                    get: { session.chapterCount > 0
-                        ? Double(session.chapterIndex) / Double(max(session.chapterCount - 1, 1)) : 0 },
-                    set: { v in
-                        if session.chapterCount > 0 {
-                            session.requestChapter(Int(v * Double(session.chapterCount - 1)))
+                    get: { dragFraction ?? Double(progressPercent) / 100 },
+                    set: { dragFraction = $0 }),
+                       in: 0...1) { editing in
+                    if !editing, let fraction = dragFraction {
+                        // 安卓拖动结束 jumpToProgress：落点比例 × 总章数取整跳章
+                        let target = min(max(Int(fraction * Double(effectiveChapterCount)), 0),
+                                         effectiveChapterCount - 1)
+                        if target != session.chapterIndex {
+                            session.requestChapter(target)
                         }
-                    }), in: 0...1)
-                Text("阅读进度 · 第 \(session.chapterIndex + 1) 章")
-                    .font(.caption).foregroundStyle(paperColors.1.opacity(0.7))
-            }
-        }.padding(20)
-    }
-    var chatPage: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Button("返回阅读") { withAnimation { showChat = false } }.foregroundStyle(Theme.accent)
-                Spacer()
-                Text("一起聊").font(.headline).foregroundStyle(paperColors.1)
-                Text("\(session.messages.count) 条 · 右滑返回阅读")
-                    .font(.caption).foregroundStyle(paperColors.1.opacity(0.7))
-                Spacer()
-            }
-            Toggle("无剧透", isOn: $noSpoiler).foregroundStyle(paperColors.1)
-            Text(noSpoiler ? "只聊你已经读到的 \(session.currentPage) 页" : "护栏已关闭，可能会剧透")
-                .font(.caption).foregroundStyle(paperColors.1.opacity(0.7))
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(session.messages) { msg in
-                        HStack {
-                            if msg.isBot {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(msg.text).foregroundStyle(paperColors.1)
-                                    HStack(spacing: 12) {
-                                        Button("展开说说") {
-                                            session.ask("就刚才这段，再展开讲讲", selected: msg.selected)
-                                        }.font(.caption).foregroundStyle(Theme.accent)
-                                        Button("跳到这段") { showChat = false }
-                                            .font(.caption).foregroundStyle(Theme.accent)
-                                    }
-                                }.padding(12)
-                                    .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 16))
-                                Spacer(minLength: 50)
-                            } else {
-                                Spacer(minLength: 50)
-                                Text(msg.text).foregroundStyle(.white).padding(12)
-                                    .background(Theme.accent.opacity(0.45),
-                                                in: RoundedRectangle(cornerRadius: 16))
-                            }
-                        }
+                        dragFraction = nil
                     }
                 }
+                .tint(theme.palette.accentStrong)
+                .frame(height: 34)
+                .padding(.horizontal, 8)
+                Text("\(dragFraction.map { Int($0 * 100) } ?? progressPercent)%")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(theme.palette.accentStrong)
+                    .frame(width: 42, alignment: .leading)
             }
-            HStack(spacing: 10) {
-                TextField("问点什么，不剧透的那种", text: $chatInput).glassField()
-                Button("发送") {
-                    session.ask(chatInput, selected: selectedPara ?? "")
-                    chatInput = ""
-                }.foregroundStyle(Theme.accent).disabled(chatInput.isEmpty)
+            HStack(spacing: 0) {
+                iconAction("上一章") { session.requestChapter(session.chapterIndex - 1) }
+                iconAction("亮度") { app.showToast("亮度已交由系统调节") }
+                iconAction("朗读") { toggleRead() }
+                iconAction("书签") { app.showToast("已在这一页插上书签") }
+                iconAction("下一章") { session.requestChapter(session.chapterIndex + 1) }
             }
-        }.padding(20)
-    }
-    var shelf: some View {
-        ZStack { GlassBackground()
-            ScrollView { VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("书架").font(.title3.bold()).foregroundStyle(Theme.textPrimary)
-                    Spacer()
-                    Button("导入") { app.showToast("请在「我会和你在一起」网页端导入小说") }
-                        .foregroundStyle(Theme.accent)
-                }
-                Text("继续阅读").font(.headline).foregroundStyle(Theme.textPrimary)
-                GlassCard { VStack(alignment: .leading, spacing: 3) {
-                    Text(session.bookTitle).foregroundStyle(Theme.textPrimary)
-                    Text("第 \(session.currentPage) 页 · \(session.chapterTitle)")
-                        .font(.footnote).foregroundStyle(Theme.textSecondary)
-                } }
-                Text("全部 \(session.books.count) 本").font(.headline).foregroundStyle(Theme.textPrimary)
-                if session.books.isEmpty {
-                    Text("房间还没推送书库").font(.footnote).foregroundStyle(Theme.textSecondary)
-                }
-                ForEach(session.books) { book in
-                    Button { session.openBook(book); showShelf = false } label: {
-                        GlassCard { VStack(alignment: .leading, spacing: 3) {
-                            Text(book.title).foregroundStyle(Theme.textPrimary)
-                            Text("\(book.author) · 共 \(book.chapters) 章")
-                                .font(.footnote).foregroundStyle(Theme.textSecondary)
-                        } }
-                    }
-                }
-                Text("章节目录").font(.headline).foregroundStyle(Theme.textPrimary)
-                ForEach(session.chapters, id: \.0) { chapter in
-                    Button(chapter.1) { session.requestChapter(chapter.0); showShelf = false }
-                        .foregroundStyle(chapter.0 == session.chapterIndex ? Theme.accent : Theme.textPrimary)
-                }
-            }.padding(22) }
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(GlassSurfaceBackground(
+            cornerRadius: 28,
+            tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
     }
-    var readerSettings: some View {
-        ZStack { GlassBackground()
-            ScrollView { VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("阅读设置").font(.title3.bold()).foregroundStyle(Theme.textPrimary)
-                    Spacer()
-                    Button("重置默认") {
-                        fontSize = 18; lineSpacing = "舒适"; fontName = "宋体"; paper = "夜墨"
-                        autoScroll = false; eyeFilter = false; volumePage = false
-                    }.foregroundStyle(Theme.accent)
-                }
-                Text("雨是从后半夜开始下的，他站在屋檐下没有动。")
-                    .font(.system(size: fontSize, design: fontName == "宋体" ? .serif : .default))
+
+    /// 安卓 iconAction：11.5 secondary 常规、内边距 6/8、等宽、按压 0.96
+    private func iconAction(_ title: String, action: @escaping () -> Void) -> some View {
+        AndroidTextAction(title: title, fontSize: 11.5, bold: false,
+                          color: Theme.textSecondary,
+                          padding: EdgeInsets(top: 8, leading: 6, bottom: 8, trailing: 6),
+                          fillsWidth: true, action: action)
+    }
+
+    /// 一起聊侧边签：内边距 9/14、圆角 28、fillSubtle，图标 16 + 竖排 10 粗
+    private var chatHint: some View {
+        Button { withAnimation { showChat = true } } label: {
+            VStack(spacing: 0) {
+                Image(systemName: "text.bubble.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(theme.palette.accentStrong)
+                    .frame(width: 16, height: 16)
+                Text("一\n起\n聊")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(theme.palette.accentStrong)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(1)
+                    .padding(.top, 6)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 14)
+            .background(GlassSurfaceBackground(
+                cornerRadius: 28, tint: theme.palette.glassFillSubtle))
+            .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("一起聊")
+    }
+
+    /// 陪读条：圆角 20、内边距 12/9、头像 28、底距 84（浮岛 24 + 约 60 高）
+    private var coReadBar: some View {
+        HStack(spacing: 0) {
+            AvatarView(size: 28)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(app.botName)正陪你读这一章")
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
-                Text("字号").foregroundStyle(Theme.textSecondary)
-                Picker("", selection: $fontSize) {
-                    ForEach([15.0, 16.5, 18.0, 19.5, 21.0], id: \.self) { Text("\(Int($0))").tag($0) }
-                }.pickerStyle(.segmented)
-                Text("行距").foregroundStyle(Theme.textSecondary)
-                Picker("", selection: $lineSpacing) {
-                    ForEach(["紧凑", "舒适", "宽松"], id: \.self) { Text($0).tag($0) }
-                }.pickerStyle(.segmented)
-                Text("字体").foregroundStyle(Theme.textSecondary)
-                Picker("", selection: $fontName) {
-                    ForEach(["宋体", "黑体", "系统"], id: \.self) { Text($0).tag($0) }
-                }.pickerStyle(.segmented)
-                Text("纸色").foregroundStyle(Theme.textSecondary)
-                Picker("", selection: $paper) {
-                    ForEach(["夜墨", "宣纸", "暖杏", "松绿"], id: \.self) { Text($0).tag($0) }
-                }.pickerStyle(.segmented)
-                Toggle("自动滚屏", isOn: $autoScroll).foregroundStyle(Theme.textPrimary)
-                Toggle("护眼滤镜", isOn: $eyeFilter).foregroundStyle(Theme.textPrimary)
-                Toggle("音量键翻页", isOn: $volumePage).foregroundStyle(Theme.textPrimary)
-                GlassButton(title: "完成") { showSettings = false }
-            }.padding(22) }
+                    .lineLimit(1)
+                Text("已同步至 \(session.currentPage) 页 · \(noSpoiler ? "无剧透护栏已开启" : "护栏已关闭，可能会剧透")")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.leading, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("\(progressPercent)%")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(theme.palette.accentStrong)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(GlassSurfaceBackground(
+            tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+    }
+
+    /// 划词提问条：圆角 20、内边距 12/10、底距 24，出现时顶替底部浮岛
+    private func selectionBar(_ selected: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("已选段落：\(String(selected.replacingOccurrences(of: "\n", with: " ").prefix(42)))")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(theme.palette.accentStrong)
+                .lineLimit(1)
+            HStack(spacing: 8) {
+                AndroidTextField(hint: "就这段问点什么", text: $askInput)
+                    .onSubmit { sendSelectionQuestion(selected) }
+                AndroidSendChip(horizontalPadding: 14, verticalPadding: 10) {
+                    sendSelectionQuestion(selected)
+                }
+                AndroidTextAction(title: "关闭", fontSize: 12, color: Theme.textSecondary,
+                                  padding: EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 4),
+                                  pressScale: 1) {
+                    selectedPara = nil
+                }
+            }
+            .padding(.top, 5)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(GlassSurfaceBackground(
+            tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+    }
+
+    private func sendSelectionQuestion(_ selected: String) {
+        let text = askInput.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        session.ask(text, selected: selected)
+        askInput = ""
+        selectedPara = nil
+    }
+
+    // MARK: - 历史页：一起聊
+
+    var historyPage: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("一起聊")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Theme.textPrimary)
+                    Text("\(session.messages.count) 条 · 右滑返回阅读")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                AndroidTextAction(title: "返回") { withAnimation { showChat = false } }
+            }
+            // 无剧透护栏条：圆角 14、accent.soft 底、内边距 11/8、上距 12
+            HStack(spacing: 0) {
+                Text("无剧透")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(theme.palette.accentStrong)
+                Text("只聊你已经读到的 \(session.currentPage) 页")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .padding(.leading, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Toggle("", isOn: $noSpoiler)
+                    .labelsHidden()
+                    .tint(theme.palette.accent)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background(GlassSurfaceBackground(
+                cornerRadius: 14, tint: theme.palette.androidAccentSoft))
+            .padding(.top, 12)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 9) {
+                    ForEach(session.messages) { msg in
+                        messageBubble(msg)
+                    }
+                }
+                .padding(.vertical, 10)
+            }
+            .padding(.top, 8)
+            HStack(spacing: 8) {
+                AndroidTextField(hint: "问点什么，不剧透的那种", text: $chatInput)
+                    .onSubmit { sendChat() }
+                AndroidSendChip(horizontalPadding: 16, verticalPadding: 11) { sendChat() }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 6)
+            .padding(.top, 6)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(GlassSurfaceBackground(
+            cornerRadius: 26,
+            tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+    }
+
+    private func sendChat() {
+        let text = chatInput.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        session.ask(text, selected: selectedPara ?? "")
+        chatInput = ""
+    }
+
+    /// 气泡：圆角 20、内边距 13/10，Bot fillSubtle / 自己 accent alpha36，
+    /// 对侧留白 46，正文 13.5 行高 1.35
+    private func messageBubble(_ msg: ReadMessage) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if msg.isBot, !msg.pageRef.isEmpty {
+                Text(msg.pageRef)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(theme.palette.accentStrong)
+                    .padding(.bottom, 5)
+            }
+            Text(msg.text)
+                .font(.system(size: 13.5))
+                .foregroundStyle(Theme.textPrimary)
+                .lineSpacing(13.5 * 0.35)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if msg.isBot {
+                HStack(spacing: 0) {
+                    bubbleAction("展开说说") {
+                        session.ask("就刚才这段，再展开讲讲", selected: msg.selected)
+                    }
+                    bubbleAction("跳到这段") {
+                        session.ask("带我回到这一段", selected: msg.selected)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(msg.isBot ? theme.palette.glassFillSubtle
+                              : theme.palette.accent.opacity(36.0 / 255),
+                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(msg.isBot ? .trailing : .leading, 46)
+    }
+
+    /// 气泡动作：11.5 粗 accentStrong，上距 6、右距 16，无按压缩放
+    private func bubbleAction(_ title: String, action: @escaping () -> Void) -> some View {
+        AndroidTextAction(title: title, fontSize: 11.5,
+                          padding: EdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 16),
+                          pressScale: 1, action: action)
+    }
+
+    // MARK: - 书架抽屉
+
+    var shelf: some View {
+        let books = searchText.isEmpty ? session.books : session.books.filter {
+            $0.title.contains(searchText) || $0.author.contains(searchText)
+        }
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text("书架")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                AndroidTextAction(title: "导入") {
+                    app.showToast("请在「我会和你在一起」网页端导入小说")
+                }
+            }
+            AndroidTextField(hint: "搜索书名或作者", text: $searchText)
+                .padding(.top, 12)
+            // 继续阅读卡：圆角 20、accent.soft、内边距 14/12、上距 14
+            VStack(alignment: .leading, spacing: 0) {
+                Text("继续阅读")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(theme.palette.accentStrong)
+                Text(session.bookTitle)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .padding(.top, 5)
+                    .padding(.bottom, 3)
+                Text("第 \(session.currentPage) 页 · \(progressPercent)%")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(GlassSurfaceBackground(tint: theme.palette.androidAccentSoft))
+            .padding(.top, 14)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    shelfLabel("全部 \(books.count) 本")
+                    if books.isEmpty {
+                        Text(session.books.isEmpty ? "房间还没推送书库" : "没有匹配的书")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.textSecondary)
+                            .padding(.leading, 4)
+                            .padding(.bottom, 8)
+                    }
+                    ForEach(books) { book in
+                        Button {
+                            session.openBook(book)
+                            showShelf = false
+                        } label: {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(book.title)
+                                    .font(.system(size: 14.5, weight: .bold))
+                                    .foregroundStyle(Theme.textPrimary)
+                                    .lineLimit(1)
+                                Text("\(book.author) · 共 \(book.chapters) 章")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Theme.textSecondary)
+                                    .padding(.top, 3)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(GlassSurfaceBackground(
+                                cornerRadius: 14, tint: theme.palette.glassFillSubtle))
+                            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(GlassPressStyle(scale: 0.98))
+                        .padding(.bottom, 8)
+                    }
+                    shelfLabel("章节目录")
+                    ForEach(session.chapters, id: \.0) { chapter in
+                        let active = chapter.0 == session.chapterIndex
+                        Button {
+                            session.requestChapter(chapter.0)
+                            showShelf = false
+                        } label: {
+                            Text(chapter.1)
+                                .font(.system(size: 13.5, weight: active ? .bold : .regular))
+                                .foregroundStyle(active ? theme.palette.accentStrong
+                                                        : Theme.textPrimary)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(GlassSurfaceBackground(
+                                    cornerRadius: 14,
+                                    tint: active ? theme.palette.androidAccentSoft
+                                                 : theme.palette.glassFillSubtle,
+                                    stroke: active ? theme.palette.glassStrokeStrong : nil))
+                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(GlassPressStyle(scale: 0.98))
+                        .padding(.bottom, 6)
+                    }
+                }
+            }
+            .padding(.top, 8)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(GlassSurfaceBackground(
+            cornerRadius: 26,
+            tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+        .presentationDetents([.large])
+        .presentationDragIndicator(.hidden)
+        .presentationBackground(.clear)
+    }
+
+    /// 书架小节标：11 粗 secondary，内边距 4/14/0/8
+    private func shelfLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.leading, 4)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+    }
+
+    // MARK: - 阅读设置面板
+
+    var readerSettings: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                Capsule()
+                    .fill(Theme.textSecondary.opacity(110.0 / 255))
+                    .frame(width: 38, height: 5)
+                    .frame(maxWidth: .infinity)
+                HStack(spacing: 0) {
+                    Text("阅读设置")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    AndroidTextAction(title: "重置默认") {
+                        fontSize = 18; lineSpacing = "舒适"; fontName = "宋体"
+                        paper = theme.isLight ? "宣纸" : "夜墨"
+                        autoScroll = false; eyeFilter = false
+                    }
+                }
+                .padding(.top, 12)
+                // 实时预览卡：纸色底、圆角 20、内边距 14/12、上距 12
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("雨落长街")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(paperColors.text)
+                        .padding(.bottom, 6)
+                    Text("雨是从后半夜开始下的，他站在屋檐下没有动。")
+                        .font(fontName == "宋体" ? .system(size: fontSize, design: .serif)
+                              : .system(size: fontSize))
+                        .foregroundStyle(paperColors.text)
+                        .lineSpacing(fontSize * (lineSpacingMultiple - 1))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(paperColors.bg,
+                            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(theme.palette.glassStroke, lineWidth: 1))
+                .padding(.top, 12)
+                SectionLabel(title: "字号")
+                fontSizeStepper
+                SectionLabel(title: "行距")
+                segmented(options: ["紧凑", "舒适", "宽松"], selected: lineSpacing) {
+                    lineSpacing = $0
+                }
+                SectionLabel(title: "字体")
+                segmented(options: ["宋体", "黑体", "系统"], selected: fontName) {
+                    fontName = $0
+                }
+                SectionLabel(title: "纸色")
+                paperSwatches
+                switchRow("自动滚屏", isOn: $autoScroll)
+                switchRow("护眼滤镜", isOn: $eyeFilter)
+                switchRow("音量键翻页", isOn: $volumePage)
+                // 安卓 secondaryButton「完成」不设宽高：自适应宽、高 48、左对齐
+                AndroidButton(title: "完成", kind: .secondary, fillsWidth: false) {
+                    showSettings = false
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 18)
+        }
+        .background(GlassSurfaceBackground(
+            cornerRadius: 26,
+            tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+        .presentationDetents([.fraction(0.92)])
+        .presentationDragIndicator(.hidden)
+        .presentationBackground(.clear)
+    }
+
+    /// 字号步进：A-/A+ 玻璃钮（13 粗 secondary、内边距 10/8、圆角 14）
+    /// + 五格刻度尺（26 宽，当前 6 高 accent，其余 3 高 secondary alpha70）
+    private var fontSizeStepper: some View {
+        let scales = [15.0, 16.5, 18.0, 19.5, 21.0]
+        let current = scales.firstIndex(of: fontSize) ?? 2
+        return HStack(spacing: 0) {
+            stepperButton("A-") {
+                fontSize = scales[max(current - 1, 0)]
+            }
+            HStack(spacing: 8) {
+                ForEach(scales.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(index == current ? theme.palette.accent
+                                               : Theme.textSecondary.opacity(70.0 / 255))
+                        .frame(width: 26, height: index == current ? 6 : 3)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            stepperButton("A+") {
+                fontSize = scales[min(current + 1, scales.count - 1)]
+            }
         }
     }
+
+    private func stepperButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(GlassSurfaceBackground(
+                    cornerRadius: 14, tint: theme.palette.glassFillSubtle))
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 安卓 segmented：等宽、间距 8、12.5 号、上下 10、圆角 14，
+    /// 选中 accent.soft + strokeStrong + accentStrong 粗字，按压 0.97
+    private func segmented(options: [String], selected: String,
+                           onSelect: @escaping (String) -> Void) -> some View {
+        HStack(spacing: 8) {
+            ForEach(options, id: \.self) { option in
+                let chosen = option == selected
+                Button {
+                    if !chosen { onSelect(option) }
+                } label: {
+                    Text(option)
+                        .font(.system(size: 12.5, weight: chosen ? .bold : .regular))
+                        .foregroundStyle(chosen ? theme.palette.accentStrong
+                                                : Theme.textSecondary)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
+                        .background(GlassSurfaceBackground(
+                            cornerRadius: 14,
+                            tint: chosen ? theme.palette.androidAccentSoft
+                                         : theme.palette.glassFillSubtle,
+                            stroke: chosen ? theme.palette.glassStrokeStrong : nil))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(GlassPressStyle(scale: 0.97))
+            }
+        }
+    }
+
+    /// 纸色色板：等宽、间距 8、11.5 号纸色字、上下 12、圆角 14，
+    /// 选中 accentStrong 2 宽描边，按压 0.97
+    private var paperSwatches: some View {
+        let options: [(String, Color, Color)] = [
+            ("夜墨", Theme.rgb(18, 25, 28), Theme.rgb(226, 236, 238)),
+            ("宣纸", Theme.rgb(247, 244, 236), Theme.rgb(38, 34, 30)),
+            ("暖杏", Theme.rgb(245, 235, 220), Theme.rgb(52, 40, 28)),
+            ("松绿", Theme.rgb(237, 242, 234), Theme.rgb(30, 44, 34)),
+        ]
+        return HStack(spacing: 8) {
+            ForEach(options, id: \.0) { option in
+                Button { paper = option.0 } label: {
+                    Text(option.0)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(option.2)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity)
+                        .background(option.1,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(theme.palette.accentStrong,
+                                          lineWidth: paper == option.0 ? 2 : 0))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(GlassPressStyle(scale: 0.97))
+            }
+        }
+    }
+
+    /// 安卓 switchRow：上下 6、标签 14 primary、开关 accent 色
+    private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 0) {
+            Text(title)
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .tint(theme.palette.accent)
+        }
+        .padding(.vertical, 6)
+    }
+
     func toggleRead() {
         if reading {
             synthesizer.pauseSpeaking(at: .word); reading = false
@@ -423,3 +929,4 @@ struct ReadView: View {
         }
     }
 }
+

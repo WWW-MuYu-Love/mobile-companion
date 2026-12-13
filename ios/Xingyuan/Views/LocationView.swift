@@ -18,100 +18,81 @@ struct LocationView: View {
                 VStack(spacing: 0) {
                     Text(store.sceneTitle).font(.system(size: 31, weight: .bold))
                         .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1).truncationMode(.tail)
                         .multilineTextAlignment(.center)
-                    Text(coordText).font(.system(size: 12))
+                    Text(coordText).font(.system(size: 12).monospaced())
+                        .lineLimit(1).truncationMode(.tail)
                         .foregroundStyle(Theme.textTertiary)
                         .multilineTextAlignment(.center)
                         .padding(.top, 4)
                     if let fix = loc.lastFixAt {
                         Text(fix.formatted(date: .omitted, time: .shortened))
                             .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
                             .padding(.top, 3)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 10)
-                divider.padding(.top, 16)
+                divider(alpha: 42).padding(.top, 16)
                 RadarView().frame(height: 258)
                 Text("本地绘制 · 不含地图数据").font(.system(size: 9.5))
                     .foregroundStyle(Theme.textTertiary.opacity(170.0 / 200))
                     .frame(maxWidth: .infinity)
                     .padding(.top, 2).padding(.bottom, 4)
                 SectionLabel(title: "附近地点")
-                Button { showRange = true } label: {
-                    HStack(spacing: 0) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("显示范围").font(.system(size: 14.5))
-                                .foregroundStyle(Theme.textPrimary)
-                            Text("超过该距离的已保存地点不显示在雷达与列表中")
-                                .font(.system(size: 10.5)).foregroundStyle(Theme.textTertiary)
-                                .multilineTextAlignment(.leading)
-                        }
-                        Spacer()
-                        Text(store.visibleRadiusText).font(.system(size: 12.5))
-                            .foregroundStyle(Theme.textSecondary)
-                        Text("›").font(.system(size: 20))
-                            .foregroundStyle(Theme.textSecondary.opacity(160.0 / 255))
-                            .padding(.leading, 6)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .frame(minHeight: 58)
-                    .contentShape(Rectangle())
+                SettingsRow(title: "显示范围",
+                            subtitle: "超过该距离的已保存地点不显示在雷达与列表中",
+                            icon: "location.fill",
+                            action: { showRange = true }) {
+                    Text(store.visibleRadiusText).font(.system(size: 12.5))
+                        .foregroundStyle(Theme.textSecondary).lineLimit(1)
+                        .padding(.leading, 10)
                 }
                 VStack(spacing: 0) { nearbyList }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                divider.padding(.top, 10)
+                    .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 12)
+                divider().padding(.top, 10)
                 SectionLabel(title: "今日轨迹")
-                HStack(spacing: 8) {
-                    stat("移动距离", store.moveDistanceText)
-                    stat("记录点", store.points.isEmpty ? "—" : "\(store.points.count)")
-                    stat("最近停留", store.points.last(where: { !$0.place.isEmpty })?.place ?? "—")
-                        .layoutPriority(0.3)
+                GeometryReader { geo in
+                    let unit = (geo.size.width - 16) / 3.3
+                    HStack(spacing: 8) {
+                        stat("移动距离", store.moveDistanceText).frame(width: unit)
+                        stat("记录点", store.points.isEmpty ? "—" : "\(store.points.count)")
+                            .frame(width: unit)
+                        stat("最近停留", store.points.last(where: { !$0.place.isEmpty })?.place ?? "—")
+                            .frame(width: unit * 1.3)
+                    }
                 }
+                .frame(height: 36)
                 .padding(.horizontal, 6).padding(.vertical, 10)
                 .background(GlassSurfaceBackground())
                 LocationTimelineCanvas(highlightAt: highlightAt)
-                    .frame(height: 206)
                     .padding(.horizontal, 14).padding(.vertical, 12)
+                    .frame(height: 206)
                 SectionLabel(title: "地点事件")
                 VStack(spacing: 0) {
                     if store.events.isEmpty {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("今天还没有记录到地点变化").font(.system(size: 12.5))
-                                .foregroundStyle(Theme.textSecondary)
-                            Text("移动到已保存地点后，这里会显示到达与离开事件")
-                                .font(.system(size: 10.5)).foregroundStyle(Theme.textTertiary)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        // 安卓：无轨迹点与有轨迹无事件是两句不同的 12 号 secondary
+                        Text(store.points.isEmpty ? "今天还没有记录到地点变化"
+                             : "移动到已保存地点后，这里会显示到达与离开事件")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 4)
                     } else {
-                        ForEach(Array(store.events.reversed().enumerated()), id: \.offset) { _, e in
-                            Button { highlight(e) } label: {
-                                HStack(spacing: 10) {
-                                    Circle().strokeBorder(Theme.accent, lineWidth: 2)
-                                        .background(Circle().fill(e.event == "进入" ? Theme.accent : Color.clear))
-                                        .frame(width: 10, height: 10)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text("\(e.event) \(e.place)").font(.system(size: 14.5))
-                                            .foregroundStyle(Theme.textPrimary)
-                                        Text(e.event == "离开" ? "前往 \(e.target)" : "来自 \(e.target)")
-                                            .font(.system(size: 10.5)).foregroundStyle(Theme.textTertiary)
-                                    }
-                                    Spacer()
-                                    Text(Date(timeIntervalSince1970: e.at).formatted(date: .omitted, time: .shortened))
-                                        .font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
-                                }
-                                .padding(.vertical, 7)
-                                .contentShape(Rectangle())
-                            }
+                        ForEach(Array(store.events.reversed().enumerated()), id: \.offset) { i, e in
+                            eventRow(e, isFirst: i == 0,
+                                     isLast: i == store.events.count - 1)
                         }
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
-                divider.padding(.top, 12)
+                divider().padding(.top, 12)
                 // 上报遥测：无卡底，内边距 18/8/18/14
                 VStack(spacing: 0) {
                     SectionLabel(title: "上报遥测")
                     HStack(spacing: 0) {
-                        Circle().fill(loc.sharing ? Theme.ok : Theme.textTertiary)
+                        Circle().fill(loc.sharing ? Theme.accentStrong : Theme.textTertiary)
                             .frame(width: 8, height: 8)
                         Text("状态").font(.system(size: 12.5))
                             .foregroundStyle(Theme.textSecondary)
@@ -149,16 +130,16 @@ struct LocationView: View {
                 .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 14)
                 SectionLabel(title: "操作")
                 HStack(spacing: 10) {
-                    GlassButton(title: "标记当前位置", height: 52) {
+                    AlignedGlassButton(title: "标记当前位置", height: 52) {
                         if store.lastLocation == nil {
                             app.showToast("请先开启前台位置共享，获取当前位置后再标记")
                         } else { showMark = true }
                     }
-                    GlassButton(title: "地点管理", style: .secondary, height: 52) { showPlaces = true }
+                    AlignedGlassButton(title: "地点管理", style: .secondary, height: 52) { showPlaces = true }
                 }.padding(.top, 12)
                 SectionLabel(title: "已保存地点")
                 if store.places.isEmpty {
-                    Text("尚未标记 · 可在上方保存常用位置").font(.system(size: 12.5))
+                    Text("尚未标记 · 可在上方保存常用位置").font(.system(size: 12))
                         .foregroundStyle(Theme.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 2).padding(.vertical, 8)
@@ -183,8 +164,8 @@ struct LocationView: View {
         .sheet(isPresented: $showPlaces) { PlaceManagerView() }
         .sheet(isPresented: $showRange) { VisibleRangeView() }
     }
-    var divider: some View {
-        Rectangle().fill(ThemeStore.shared.palette.strokeRgb.opacity(34.0 / 255))
+    func divider(alpha: Double = 34) -> some View {
+        Rectangle().fill(ThemeStore.shared.palette.strokeRgb.opacity(alpha / 255))
             .frame(height: 1)
     }
     var coordText: String {
@@ -201,30 +182,113 @@ struct LocationView: View {
             return (p, d)
         }.sorted { $0.1 < $1.1 }.prefix(5)
         if store.lastLocation == nil {
-            Text("开启位置共享后显示附近地点").font(.system(size: 12.5))
+            Text("开启位置共享后显示附近地点").font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if items.isEmpty {
             Text(store.places.isEmpty ? "尚未保存其他地点" : "附近没有在显示范围内的地点")
-                .font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
+                .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
+            let maxDistance = max(items.map(\.1).max() ?? 1, 1)
+            let payload = store.currentPlacePayload()
+            let activeId = (payload?["matched"] as? Bool) == true
+                ? payload?["id"] as? String : nil
             ForEach(Array(items.enumerated()), id: \.offset) { i, item in
-                HStack(spacing: 10) {
-                    Text(String(format: "%02d", i + 1)).font(.system(size: 12.5).monospaced())
-                        .foregroundStyle(Theme.textTertiary)
-                    Image(systemName: "location.north.fill").foregroundStyle(Theme.accent)
-                        .rotationEffect(.degrees(store.bearing(to: item.0)))
-                    Text(item.0.name).font(.system(size: 14.5)).foregroundStyle(Theme.textPrimary)
-                    Spacer()
-                    Text(item.1 <= Double(item.0.radiusMeters)
-                         ? "范围内 · \(PlaceStore.distanceText(item.1))"
-                         : PlaceStore.distanceText(item.1))
-                        .font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
-                }
-                .padding(.vertical, 7)
+                nearbyRow(index: i, place: item.0, distance: item.1,
+                          maxDistance: maxDistance, isActive: item.0.id == activeId)
             }
         }
+    }
+    /// 安卓附近地点行：序号 11 粗宽 26（首行 accentStrong）、方位箭头 18、
+    /// 名称首行 18 粗/其余 16、距离 11（当前范围 neutral 色粗体）、
+    /// 下方距离轨（高 14，轨 3 圆角 2 stroke alpha38，填充按距离比例下限 8%）。
+    func nearbyRow(index i: Int, place: PlaceRecord, distance d: Double,
+                   maxDistance: Double, isActive: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text(String(format: "%02d", i + 1))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(i == 0 ? Theme.accentStrong : Theme.textTertiary)
+                    .frame(width: 26, alignment: .leading)
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(isActive ? Theme.statusToneColors(0).text
+                                     : Theme.textTertiary)
+                    .frame(width: 18, height: 18)
+                    .rotationEffect(.degrees(90 + store.bearing(to: place)))
+                    .padding(.trailing, 8)
+                    .accessibilityLabel("\(place.name)方位")
+                Text(place.name)
+                    .font(.system(size: i == 0 ? 18 : 16, weight: i == 0 ? .bold : .regular))
+                    .foregroundStyle(Theme.textPrimary).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(isActive ? "当前范围"
+                     : d <= Double(place.radiusMeters)
+                        ? "范围内 · \(PlaceStore.distanceText(d))"
+                        : i == 0 ? "最近 · \(PlaceStore.distanceText(d))"
+                        : PlaceStore.distanceText(d))
+                    .font(.system(size: 11, weight: isActive ? .bold : .regular))
+                    .foregroundStyle(isActive ? Theme.statusToneColors(0).text
+                                     : Theme.textSecondary)
+                    .lineLimit(1)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(ThemeStore.shared.palette.strokeRgb.opacity(38.0 / 255))
+                        .frame(height: 3)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(i == 0 ? Theme.accentStrong : Theme.textTertiary)
+                        .frame(width: max(10, geo.size.width
+                                           * min(max(d / maxDistance, 0.08), 1)),
+                               height: 3)
+                }
+                .padding(.top, 8)
+            }.frame(height: 14)
+        }
+        .padding(.top, i == 0 ? 4 : 12).padding(.bottom, 4)
+    }
+    /// 安卓 timelineEventRow：脊柱线 + 节点（进入实心 accentStrong / 离开空心
+    /// tertiary 描边 2），标题 13 粗、关系 10.5 tertiary、时间 11 等宽 secondary。
+    func eventRow(_ e: TimelineEventRec, isFirst: Bool, isLast: Bool) -> some View {
+        let enter = e.event == "进入"
+        return Button { highlight(e) } label: {
+            HStack(spacing: 0) {
+                ZStack {
+                    Circle()
+                        .fill(enter ? Theme.accentStrong : Color.clear)
+                        .overlay(Circle().strokeBorder(
+                            enter ? Color.clear : Theme.textTertiary, lineWidth: 2))
+                        .frame(width: 10, height: 10)
+                }.frame(width: 22, height: 16)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(e.event) \(e.place)")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    if !e.target.isEmpty {
+                        Text(enter ? "来自 \(e.target)" : "前往 \(e.target)")
+                            .font(.system(size: 10.5)).foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
+                    }
+                }.padding(.leading, 10)
+                Spacer(minLength: 0)
+                Text(Date(timeIntervalSince1970: e.at)
+                    .formatted(date: .omitted, time: .shortened))
+                    .font(.system(size: 11).monospaced())
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .padding(.vertical, 7)
+            .background(alignment: .leading) {
+                Rectangle()
+                    .fill(ThemeStore.shared.palette.strokeRgb.opacity(40.0 / 255))
+                    .frame(width: 2)
+                    .padding(.leading, 10)
+                    .padding(.top, isFirst ? 22 : 0)
+                    .padding(.bottom, isLast ? 22 : 0)
+            }
+            .contentShape(Rectangle())
+        }.buttonStyle(AndroidPressScale(scale: 0.985))
     }
     func stat(_ title: String, _ value: String) -> some View {
         VStack(spacing: 3) {
@@ -239,6 +303,7 @@ struct LocationView: View {
             Text(title).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
             Spacer()
             Text(value).font(.system(size: 12.5).monospaced()).foregroundStyle(Theme.textSecondary)
+                .lineLimit(1).truncationMode(.tail)
                 .multilineTextAlignment(.trailing)
         }
         .padding(.horizontal, 2).padding(.vertical, 7)
@@ -391,18 +456,19 @@ struct MarkPlaceView: View {
     @State private var name = ""
     @State private var radius = "150"
     var body: some View {
-        ZStack { GlassBackground()
-            VStack(spacing: 14) {
-                Text("标记当前位置").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.textPrimary)
+        // 安卓 saveCurrentPlace：两输入框间距 10，negative 取消 + positive 保存地点
+        GlassSheetContainer(title: "标记当前位置") {
+            VStack(spacing: 0) {
                 TextField("例如 家、公司、健身房", text: $name).glassField()
                 TextField("识别半径（米，建议 100 到 300）", text: $radius)
                     .keyboardType(.numberPad).glassField()
-                HStack(spacing: 12) {
-                    GlassButton(title: "取消", style: .secondary) { dismiss() }
-                    GlassButton(title: "保存地点") { save() }
-                }
-                Spacer()
-            }.padding(22)
+                    .padding(.top, 10)
+            }
+        } buttons: {
+            HStack(spacing: 16) {
+                AlignedGlassButton(title: "取消", style: .secondary) { dismiss() }
+                AlignedGlassButton(title: "保存地点") { save() }
+            }
         }
     }
     func save() {
@@ -428,25 +494,36 @@ struct VisibleRangeView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var value = ""
     var body: some View {
-        ZStack { GlassBackground()
-            VStack(alignment: .leading, spacing: 14) {
-                Text("地点显示范围").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                Text("按当前位置到地点中心的直线距离过滤，只影响这台手机上的显示，不会删除已保存的地点。")
-                    .font(.footnote).foregroundStyle(Theme.textSecondary)
-                Text("距离上限（米）").font(.footnote).foregroundStyle(Theme.textSecondary)
-                TextField("0 表示不限，单位米", text: $value).keyboardType(.numberPad).glassField()
-                HStack(spacing: 10) {
-                    GlassButton(title: "不限") { apply(0) }
-                    GlassButton(title: "1 公里") { apply(1000) }
-                    GlassButton(title: "10 公里") { apply(10000) }
-                }
-                HStack(spacing: 12) {
-                    GlassButton(title: "取消", style: .secondary) { dismiss() }
-                    GlassButton(title: "保存") { apply(Int(value) ?? 0); dismiss() }
-                }
-                Spacer()
-            }.padding(22)
-        }.onAppear { value = "\(PlaceStore.shared.visibleRadius)" }
+        GlassSheetContainer(
+            title: "地点显示范围",
+            messages: ["按当前位置到地点中心的直线距离过滤，只影响这台手机上的显示，不会删除已保存的地点。"]
+        ) {
+            VStack(spacing: 0) {
+                // 安卓 fieldLabel：12 粗 secondary，padding 2/0/0/6
+                Text("距离上限（米）").font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 2).padding(.bottom, 6)
+                TextField("0 表示不限，单位米", text: $value)
+                    .keyboardType(.numberPad).glassField()
+                HStack(spacing: 6) {
+                    AlignedGlassButton(title: "不限", style: .secondary, height: 44) { apply(0) }
+                    AlignedGlassButton(title: "1 公里", style: .secondary, height: 44) { apply(1000) }
+                    AlignedGlassButton(title: "10 公里", style: .secondary, height: 44) { apply(10000) }
+                }.padding(.top, 12)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+        } buttons: {
+            HStack(spacing: 16) {
+                AlignedGlassButton(title: "取消", style: .secondary) { dismiss() }
+                AlignedGlassButton(title: "保存") { apply(Int(value) ?? 0); dismiss() }
+            }
+        }
+        .onAppear {
+            // 安卓不限时输入框留空，不填 0
+            value = PlaceStore.shared.visibleRadius > 0
+                ? "\(PlaceStore.shared.visibleRadius)" : ""
+        }
     }
     func apply(_ m: Int) {
         PlaceStore.shared.setVisibleRadius(m)
@@ -455,13 +532,25 @@ struct VisibleRangeView: View {
 }
 
 extension View {
-    /// 安卓 glassEditText：高 48、左右 14、圆角 12、fillSubtle、14 号字
+    /// 安卓 glassEditText：高 48、左右 14、圆角 12、fillSubtle、14 号字，
+    /// 聚焦时描边换 strokeStrong。
     func glassField() -> some View {
-        self.font(.system(size: 14))
+        modifier(GlassFieldModifier())
+    }
+}
+
+private struct GlassFieldModifier: ViewModifier {
+    @FocusState private var focused: Bool
+    @ObservedObject var theme = ThemeStore.shared
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 14))
             .foregroundStyle(Theme.textPrimary)
             .padding(.horizontal, 14)
             .frame(height: 48)
             .background(GlassSurfaceBackground(
-                cornerRadius: 12, tint: ThemeStore.shared.palette.glassFillSubtle))
+                cornerRadius: 12, tint: theme.palette.glassFillSubtle,
+                stroke: focused ? theme.palette.glassStrokeStrong : nil))
+            .focused($focused)
     }
 }

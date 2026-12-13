@@ -36,6 +36,10 @@ enum Theme {
         var glassStroke: Color { isLight ? textPrimary.opacity(24.0 / 255) : rgbA(234, 255, 252, 85) }
         var glassStrokeStrong: Color { accentStrong.opacity(isLight ? 130.0 / 255 : 210.0 / 255) }
         var glassHighlight: Color { Color.white.opacity(isLight ? 200.0 / 255 : 72.0 / 255) }
+        /// 按钮禁用底（安卓 glass.disabledFill）：深色 argb(42,139,160,157)，浅色 secondary alpha34
+        var glassDisabledFill: Color { isLight ? textSecondary.opacity(34.0 / 255) : rgbA(139, 160, 157, 42) }
+        /// 按压涟漪色（安卓 glass.ripple）
+        var glassRipple: Color { isLight ? accentStrong.opacity(40.0 / 255) : Color.white.opacity(58.0 / 255) }
         var overlayRgb: Color { isLight ? textPrimary : Color.white }
         var strokeRgb: Color { isLight ? textPrimary : rgb(234, 255, 252) }
         /// 表面底色：alpha 由玻璃强度驱动（安卓 surfaceTint）
@@ -266,14 +270,19 @@ struct GlassButton: View {
         let p = theme.palette
         return Button(action: action) {
             HStack(spacing: 8) {
-                if let systemImage { Image(systemName: systemImage) }
+                if let systemImage {
+                    Image(systemName: systemImage).font(.system(size: 15, weight: .semibold))
+                }
                 Text(title).font(.system(size: style == .primary ? 14 : 13))
-                    .lineLimit(1)
-            }.frame(maxWidth: .infinity).frame(height: height)
-            .foregroundStyle(foreground(p))
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            .padding(.horizontal, style == .primary ? 14 : 12)
+            .frame(maxWidth: .infinity).frame(height: height)
+            .foregroundStyle(foreground(p))  // 安卓禁用只换底色，文字色不变
             .background(background(p))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }.disabled(!enabled)
-        .opacity(enabled ? 1 : 0.55)
+        .buttonStyle(PressScaleStyle())
     }
     private func foreground(_ p: Theme.Palette) -> Color {
         switch style {
@@ -284,7 +293,10 @@ struct GlassButton: View {
     }
     @ViewBuilder private func background(_ p: Theme.Palette) -> some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        switch style {
+        if !enabled {
+            // 安卓 buttonStates 禁用态：disabledFill 玻璃面，不是整钮变淡
+            GlassSurfaceBackground(cornerRadius: 14, tint: p.glassDisabledFill)
+        } else switch style {
         case .primary:
             shape.fill(LinearGradient(colors: [p.accent, p.accentGradientEnd],
                                       startPoint: .leading, endPoint: .trailing))
@@ -364,6 +376,7 @@ struct ActionCard: View {
                         if chevron {
                             Text("→").font(.system(size: 14, weight: .bold))
                                 .foregroundStyle(p.textTertiary)
+                                .padding(.leading, -6)  // 安卓 chevron marginStart 8（行距 14）
                         }
                     }
                     .padding(.horizontal, 16).padding(.vertical, 14)
@@ -374,24 +387,31 @@ struct ActionCard: View {
                 tint: accentTint.map { $0.opacity(theme.isLight ? 30.0 / 255 : 36.0 / 255) },
                 stroke: accentTint == nil ? nil : p.glassStrokeStrong))
             .opacity(enabled ? 1 : 0.42)
+            .animation(.easeInOut(duration: 0.16), value: enabled)
         }.disabled(!enabled)
-        .buttonStyle(PressScaleStyle())
+        .buttonStyle(PressScaleStyle(scale: 0.985))
     }
     private func iconContainer(_ accent: Color, size: CGFloat) -> some View {
         Image(systemName: icon).font(.system(size: 22))
             .foregroundStyle(theme.palette.textPrimary)
             .frame(width: size, height: size)
-            .background(accent.opacity(theme.isLight ? 40.0 / 255 : 56.0 / 255),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(GlassSurfaceBackground(
+                cornerRadius: 14,
+                tint: accent.opacity(theme.isLight ? 40.0 / 255 : 56.0 / 255)))
     }
 }
 
-/// 安卓 pressScale(0.985)
+/// 安卓 pressScale()：默认压到 0.97（ActionCard 显式 0.985），
+/// 按下 90ms easeOut，松手 360ms 弹簧归位（Motion.kt）
 struct PressScaleStyle: ButtonStyle {
+    var scale: CGFloat = 0.97
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(.easeOut(duration: 0.09), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .animation(configuration.isPressed
+                       ? .easeOut(duration: 0.09)
+                       : .spring(response: 0.36, dampingFraction: 0.62),
+                       value: configuration.isPressed)
     }
 }
 
@@ -399,12 +419,12 @@ struct PressScaleStyle: ButtonStyle {
 struct GlassIconButton: View {
     var systemImage: String
     var label: String
-    var size: CGFloat = 44
+    var size: CGFloat = 48
     var action: () -> Void
     @ObservedObject var theme = ThemeStore.shared
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage).font(.system(size: 20))
+            Image(systemName: systemImage).font(.system(size: 20, weight: .medium))
                 .foregroundStyle(theme.palette.textPrimary)
                 .frame(width: size, height: size)
                 .background(GlassSurfaceBackground(cornerRadius: 14,
@@ -422,12 +442,8 @@ struct AvatarView: View {
             if let data = theme.avatarData, let img = UIImage(data: data) {
                 Image(uiImage: img).resizable().scaledToFill()
             } else {
-                ZStack {
-                    Circle().fill(Theme.accent.opacity(0.35))
-                    Image(systemName: "heart.fill").foregroundStyle(.white)
-                }
+                Circle().fill(Theme.accent)
             }
         }.frame(width: size, height: size).clipShape(Circle())
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.4), lineWidth: 1))
     }
 }
