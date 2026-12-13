@@ -221,7 +221,7 @@ final class CallSession: NSObject, ObservableObject {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .voiceChat,
-                                    options: [.defaultToSpeaker, .allowBluetoothHFP])
+                                    options: [.defaultToSpeaker, .allowBluetooth])
             try session.setActive(true)
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("native-call-\(Int(Date().timeIntervalSince1970 * 1000)).m4a")
