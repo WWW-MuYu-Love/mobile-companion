@@ -11,6 +11,9 @@ targets:
       - Xingyuan
     info:
       path: Xingyuan/Info.plist
+      properties:
+        UILaunchScreen:
+          UIColorName: LaunchBackground
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: love.muyu.xingyuan
