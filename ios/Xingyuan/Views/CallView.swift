@@ -14,10 +14,17 @@ struct CallView: View {
 
     var body: some View {
         ZStack {
-            GlassBackground()
+            // Background edge-to-edge; call content below stays in safe area.
+            GlassBackground().ignoresSafeArea()
             if camera.running {
+                // No pinch / double-tap zoom on the call page (cancelled at
+                // the user's request); zoom is slider-only in cameraBar.
+                // These no-op gestures swallow both on the preview layer.
                 CameraPreview(session: camera.session).ignoresSafeArea()
+                    .gesture(MagnificationGesture().onChanged { _ in })
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { })
                 Color.black.opacity(0.25).ignoresSafeArea()
+                    .allowsHitTesting(false)
             }
             if showHistory { historyPage } else { callPage }
             VStack {

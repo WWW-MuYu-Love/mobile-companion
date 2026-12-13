@@ -11,9 +11,28 @@ targets:
       - Xingyuan
     info:
       path: Xingyuan/Info.plist
+      # XcodeGen regenerates Info.plist from these properties and overwrites
+      # the file on disk, so every key must live here too. Missing
+      # NSCameraUsageDescription makes iOS kill the app on camera access.
       properties:
+        CFBundleDisplayName: 手机陪伴终端
+        LSRequiresIPhoneOS: true
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSCameraUsageDescription: 视频通话时发送镜头画面给你的陪伴服务
+        NSLocalNetworkUsageDescription: 连接局域网内的陪伴网关。
+        NSLocationAlwaysAndWhenInUseUsageDescription: 持续共享位置时在后台同步位置给陪伴终端。
+        NSLocationWhenInUseUsageDescription: 把你的位置同步给陪伴终端，让大肥鱼知道你在哪。
+        NSMicrophoneUsageDescription: 通话时录音发送给大肥鱼。
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIBackgroundModes:
+          - location
+          - audio
         UILaunchScreen:
           UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: love.muyu.xingyuan

@@ -21,6 +21,8 @@ final class LocationManager: NSObject, ObservableObject {
     private var lastUploaded: CLLocation?
     private var heartbeatTimer: Timer?
     private var retryCount = 0
+    private var didRequestAlwaysUpgrade = false
+    var permissionDenied: Bool { authorization == .denied || authorization == .restricted }
 
     override init() {
         super.init()
@@ -32,8 +34,8 @@ final class LocationManager: NSObject, ObservableObject {
     func setForeground(_ on: Bool) {
         if on {
             guard gateway.isPaired else { lastText = "请先完成配对"; return }
-            manager.requestWhenInUseAuthorization()
-            foregroundSharing = true; start()
+            foregroundSharing = true
+            ensureAuthorization()
         } else {
             foregroundSharing = false
             if !continuousSharing { stop(revoke: true) }
@@ -42,22 +44,63 @@ final class LocationManager: NSObject, ObservableObject {
     func setContinuous(_ on: Bool) {
         if on {
             guard gateway.isPaired else { lastText = "请先完成配对"; return }
-            manager.requestAlwaysAuthorization()
             continuousSharing = true
-            manager.allowsBackgroundLocationUpdates = true
-            manager.pausesLocationUpdatesAutomatically = false
-            manager.showsBackgroundLocationIndicator = true
-            start()
-            lastText = "正在启动持续位置共享…"
+            ensureAuthorization()
+            if authorization == .authorizedAlways { lastText = "正在启动持续位置共享…" }
         } else {
             continuousSharing = false
+            didRequestAlwaysUpgrade = false
             manager.allowsBackgroundLocationUpdates = false
             if !foregroundSharing { stop(revoke: true) }
         }
     }
+    /// kCLErrorDomain error 1 (kCLErrorDenied) 的根源多半在这里：未授权就
+    /// startUpdatingLocation 只会立刻失败，且 denied 后系统不再弹窗。
+    /// 所以先按授权状态走：未决定先弹「使用期间」授权（持续共享也一样，
+    /// 拿到后再申请升级「始终」；直接 requestAlways 在未决定时也只弹
+    /// 使用期间）；已拒绝只能引导去系统设置，开关意图保留，用户在设置里
+    /// 打开后 locationManagerDidChangeAuthorization 会自动恢复上报。
+    private func ensureAuthorization() {
+        authorization = manager.authorizationStatus
+        switch authorization {
+        case .notDetermined:
+            lastText = "等待位置授权…"
+            manager.requestWhenInUseAuthorization()
+        case .denied, .restricted:
+            notePermissionDenied()
+        case .authorizedWhenInUse:
+            if continuousSharing { requestAlwaysUpgrade() }
+            start()
+        case .authorizedAlways:
+            applyContinuousFlags()
+            start()
+        @unknown default:
+            start()
+        }
+    }
+    private func requestAlwaysUpgrade() {
+        guard !didRequestAlwaysUpgrade else { return }
+        didRequestAlwaysUpgrade = true
+        manager.requestAlwaysAuthorization()
+    }
+    private func applyContinuousFlags() {
+        guard continuousSharing, authorization == .authorizedAlways else { return }
+        manager.allowsBackgroundLocationUpdates = true
+        manager.pausesLocationUpdatesAutomatically = false
+        manager.showsBackgroundLocationIndicator = true
+    }
+    private func notePermissionDenied() {
+        manager.stopUpdatingLocation()
+        heartbeatTimer?.invalidate()
+        lastError = "位置权限未授予"
+        lastText = "位置权限未授予 · 请到系统设置 > 手机陪伴终端 > 位置开启（或检查定位服务总开关），开启后自动恢复"
+    }
     private func start() {
+        guard authorization == .authorizedWhenInUse || authorization == .authorizedAlways else { return }
         manager.startUpdatingLocation()
-        if lastText.hasPrefix("关闭") { lastText = "等待新的定位结果…" }
+        if lastText.hasPrefix("关闭") || lastText.contains("权限未授予") || lastText.hasPrefix("等待位置授权") {
+            lastText = "等待新的定位结果…"
+        }
         heartbeatTimer?.invalidate()
         heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -80,6 +123,7 @@ final class LocationManager: NSObject, ObservableObject {
         if let loc = PlaceStore.shared.lastLocation { upload(loc, force: true) }
     }
     private func maybeUpload(_ location: CLLocation) {
+        lastError = ""
         PlaceStore.shared.recordSample(location)
         lastFixAt = location.timestamp
         providerText = "GPS · ±\(Int(max(location.horizontalAccuracy, 0))) 米"
@@ -123,8 +167,20 @@ extension LocationManager: CLLocationManagerDelegate {
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
             authorization = manager.authorizationStatus
-            if authorization == .denied || authorization == .restricted {
-                lastText = "位置权限仍未授予"
+            switch authorization {
+            case .denied, .restricted:
+                if sharing { notePermissionDenied() }
+                else { lastText = "位置权限仍未授予" }
+            case .authorizedWhenInUse, .authorizedAlways:
+                lastError = ""
+                if authorization == .authorizedAlways { didRequestAlwaysUpgrade = false }
+                // 授权刚拿到（含用户去系统设置打开后回来）：之前 startUpdating
+                // 已因 denied 停掉，必须在这里重新启动，否则开关开着却永远没定位。
+                if sharing { ensureAuthorization() }
+            case .notDetermined:
+                break
+            @unknown default:
+                break
             }
         }
     }
@@ -134,7 +190,21 @@ extension LocationManager: CLLocationManagerDelegate {
     }
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         Task { @MainActor in
-            lastError = error.localizedDescription
+            // denied 是永久失败（没权限/定位总开关关），不会自动重试好，
+            // 不能和 locationUnknown 这种暂时拿不到信号混为一谈。
+            if let clError = error as? CLError {
+                switch clError.code {
+                case .denied:
+                    notePermissionDenied()
+                    return
+                case .locationUnknown:
+                    lastText = "暂时拿不到定位信号 · 保持开启并自动重试"
+                    return
+                default:
+                    break
+                }
+            }
+            lastError = "定位失败（\((error as NSError).code)）"
             lastText = "系统定位服务暂不可用 · 保持开启并自动重试"
         }
     }

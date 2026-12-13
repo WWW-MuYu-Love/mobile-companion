@@ -21,33 +21,40 @@ struct RootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.bottom, 86)
 
-            HStack(spacing: 4) {
+            // 导航岛：圆角 28、内边距 6、限宽 560 居中、底距 12（安卓 buildNavigationIsland）
+            HStack(spacing: 0) {
                 tabItem(0, "陪伴", "heart.fill")
                 tabItem(1, "一起", "person.2.fill")
                 tabItem(2, "游戏", "gamecontroller.fill")
                 tabItem(3, "位置", "location.fill")
                 tabItem(4, "设置", "gearshape.fill")
             }
-            .padding(8)
-            .background(.ultraThinMaterial.opacity(0.7), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
-            .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
+            .padding(6)
+            .frame(maxWidth: 560)
+            .background(GlassSurfaceBackground(
+                cornerRadius: 28,
+                tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength),
+                stroke: theme.palette.strokeRgb.opacity(70.0 / 255)))
             .padding(.horizontal, 18)
-            .padding(.bottom, 10)
+            .padding(.bottom, 12)
 
             if !app.toast.isEmpty {
                 Text(app.toast)
                     .font(.subheadline)
                     .foregroundStyle(Theme.textPrimary)
                     .padding(.horizontal, 18).padding(.vertical, 11)
-                    .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
-                    .padding(.bottom, 96)
+                    .background(GlassSurfaceBackground(
+                        cornerRadius: 22,
+                        tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+                    .padding(.bottom, 92)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .ignoresSafeArea(.container, edges: [.top, .bottom])
+        // Only the background (GlassBackground above) is edge-to-edge; content
+        // must respect the top safe area or headers slide under the status bar.
+        // Bottom stays ignored so the floating tab bar keeps its position.
+        .ignoresSafeArea(.container, edges: [.bottom])
         .animation(.easeInOut(duration: 0.25), value: app.toast)
         .preferredColorScheme(theme.isLight ? .light : .dark)
         .overlay {
@@ -84,30 +91,51 @@ struct RootView: View {
         }
     }
 
+    // 安卓 NavItem：高 52、图标 23、标签 10.5；选中指示器 52x52 圆角 21
+    // accent alpha36 填充 + alpha60 描边，图标/标签转 accentStrong，
+    // 未选中图标 textPrimary、标签 tertiary。
     private func tabItem(_ index: Int, _ title: String, _ icon: String) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.2)) { tab = index }
+        let selected = tab == index
+        return Button {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.72)) { tab = index }
         } label: {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 17))
-                Text(title).font(.caption2)
+            ZStack {
+                if selected {
+                    RoundedRectangle(cornerRadius: 21, style: .continuous)
+                        .fill(Theme.accent.opacity(36.0 / 255))
+                        .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous)
+                            .strokeBorder(Theme.accent.opacity(60.0 / 255), lineWidth: 1))
+                        .frame(width: 52, height: 52)
+                }
+                VStack(spacing: 3) {
+                    Image(systemName: icon).font(.system(size: 23))
+                        .foregroundStyle(selected ? Theme.accentStrong : Theme.textPrimary)
+                    Text(title).font(.system(size: 10.5))
+                        .foregroundStyle(selected ? Theme.accentStrong : Theme.textTertiary)
+                }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .foregroundStyle(tab == index ? Color.white : Theme.textSecondary)
-            .background(tab == index ? Theme.accent.opacity(0.4) : Color.clear,
-                        in: Capsule())
-        }
+            .frame(maxWidth: .infinity).frame(height: 52)
+            .contentShape(Rectangle())
+        }.accessibilityLabel("打开\(title)页")
     }
 }
 
+/// 安卓 pageScaffold 页头：标题 27 粗字距 0.01em，副标题 13 tertiary 上 5 下 16
 struct PageHeader: View {
     var title: String
     var subtitle: String
+    var titleSize: CGFloat = 27
+    var subtitleSize: CGFloat = 13
+    var subtitleBottom: CGFloat = 16
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.largeTitle.bold()).foregroundStyle(Theme.textPrimary)
-            Text(subtitle).font(.subheadline).foregroundStyle(Theme.textSecondary)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.system(size: titleSize, weight: .bold))
+                .tracking(titleSize * 0.01)
+                .foregroundStyle(Theme.textPrimary)
+            Text(subtitle).font(.system(size: subtitleSize))
+                .foregroundStyle(Theme.textTertiary)
+                .padding(.top, subtitleSize == 13 ? 5 : 4)
+                .padding(.bottom, subtitleBottom)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -121,7 +149,7 @@ struct DisclosureView: View {
     var body: some View {
         ZStack { GlassBackground()
             VStack(alignment: .leading, spacing: 16) {
-                Text("连接你自己的陪伴服务").font(.title2.bold()).foregroundStyle(Theme.textPrimary)
+                Text("连接你自己的陪伴服务").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.textPrimary)
                 Text("此位置 LAN 版只额外包含由你手动开启的前台位置，不包含屏幕采集能力。\n\n视频通话使用原生相机、麦克风、字幕与音频播放，摄像头和麦克风仅在你主动开启时申请；镜头开启时每 5 秒发送一帧画面给你自己的服务。")
                     .foregroundStyle(Theme.textSecondary)
                 GlassButton(title: "查看说明") { showPrivacy = true }
@@ -144,7 +172,7 @@ struct ConnectWizardView: View {
     var body: some View {
         ZStack { GlassBackground()
             VStack(alignment: .leading, spacing: 14) {
-                Text("连接陪伴服务").font(.title2.bold()).foregroundStyle(Theme.textPrimary)
+                Text("连接陪伴服务").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.textPrimary)
                 if app.paired {
                     Text("会话令牌已由 iOS 钥匙串加密保存，无需重复填写。只有更换服务或会话失效时才需要新配对令牌。")
                         .foregroundStyle(Theme.textSecondary)

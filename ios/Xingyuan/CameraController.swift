@@ -11,6 +11,7 @@ final class CameraController: NSObject, ObservableObject {
     private let photoOutput = AVCapturePhotoOutput()
     private var device: AVCaptureDevice?
     private var photoContinuation: CheckedContinuation<String?, Never>?
+    private var photoSettingsID: Int64?
     private let queue = DispatchQueue(label: "camera")
 
     func start() {
@@ -53,22 +54,22 @@ final class CameraController: NSObject, ObservableObject {
     }
     func setZoom(_ value: CGFloat) {
         zoom = value
-        guard let device else { return }
-        try? device.lockForConfiguration()
+        // Only unlock after a successful lock; unlocking an unlocked
+        // device raises an NSException.
+        guard let device, (try? device.lockForConfiguration()) != nil else { return }
         device.videoZoomFactor = min(max(value, 1), device.activeFormat.videoMaxZoomFactor)
         device.unlockForConfiguration()
     }
     func stepExposure(_ delta: Float) {
-        guard let device else { return }
-        try? device.lockForConfiguration()
+        guard let device, (try? device.lockForConfiguration()) != nil else { return }
         let target = min(max(device.exposureTargetBias + delta, device.minExposureTargetBias),
                          device.maxExposureTargetBias)
         device.setExposureTargetBias(target)
         device.unlockForConfiguration()
     }
     func setTorch(_ on: Bool) {
-        guard let device, device.hasTorch else { return }
-        try? device.lockForConfiguration()
+        guard let device, device.hasTorch,
+              (try? device.lockForConfiguration()) != nil else { return }
         device.torchMode = on ? .on : .off
         device.unlockForConfiguration()
         torchOn = on
@@ -77,9 +78,25 @@ final class CameraController: NSObject, ObservableObject {
     func captureFrame() async -> String? {
         guard running else { return nil }
         return await withCheckedContinuation { cont in
-            photoContinuation = cont
-            let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-            photoOutput.capturePhoto(with: settings, delegate: self)
+            // Capture on the session queue, one at a time. Calling
+            // capturePhoto with no active video connection (session still
+            // starting / just stopped) raises an NSException, so verify
+            // the connection first instead of trusting `running`.
+            queue.async { [weak self] in
+                guard let self, self.session.isRunning, self.photoContinuation == nil,
+                      let connection = self.photoOutput.connection(with: .video),
+                      connection.isActive else {
+                    cont.resume(returning: nil)
+                    return
+                }
+                self.photoContinuation = cont
+                let format: [String: Any]? =
+                    self.photoOutput.availablePhotoCodecTypes.contains(.jpeg)
+                    ? [AVVideoCodecKey: AVVideoCodecType.jpeg] : nil
+                let settings = AVCapturePhotoSettings(format: format)
+                self.photoSettingsID = settings.uniqueID
+                self.photoOutput.capturePhoto(with: settings, delegate: self)
+            }
         }
     }
 }
@@ -98,8 +115,23 @@ extension CameraController: AVCapturePhotoCaptureDelegate {
                 result = "data:image/jpeg;base64," + jpeg.base64EncodedString()
             }
         }
-        photoContinuation?.resume(returning: result)
+        guard photoSettingsID == photo.resolvedSettings.uniqueID else { return }
+        let continuation = photoContinuation
         photoContinuation = nil
+        photoSettingsID = nil
+        continuation?.resume(returning: result)
+    }
+    func photoOutput(_ output: AVCapturePhotoOutput,
+                     didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+                     error: Error?) {
+        // Fires after didFinishProcessingPhoto (continuation already nil);
+        // if capture failed before processing, resume here so the caller
+        // is not left hanging and the next frame can proceed.
+        guard photoSettingsID == resolvedSettings.uniqueID else { return }
+        let continuation = photoContinuation
+        photoContinuation = nil
+        photoSettingsID = nil
+        continuation?.resume(returning: nil)
     }
 }
 
