@@ -45,3 +45,4 @@ open Xingyuan.xcodeproj
   公网请用 HTTPS 反代。
 - 建房 client 标记发 `ios_native`（安卓为 `android_native`）；
   若网关只认安卓标记，需服务端把 ios_native 一并放行 LAN 明文通话。
+
