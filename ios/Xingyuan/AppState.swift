@@ -81,10 +81,19 @@ final class AppState: ObservableObject {
            let lat = location["latitude"] as? Double, let lon = location["longitude"] as? Double {
             locationSyncedText = String(format: "已同步 · %.4f, %.4f", lat, lon)
         }
+        // /persona 的 bot_name 在顶层（{ok,bot_name,source}），不在 data 里；
+        // /status 的 data.role_name 作兜底。
         let persona = await gateway.fetchPersona()
-        if let name = persona.data?["bot_name"] as? String, !name.isEmpty {
+        let rawName = (persona.body?["bot_name"] as? String)
+            ?? (persona.data?["bot_name"] as? String)
+            ?? (data["role_name"] as? String) ?? ""
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty {
             botName = String(name.prefix(12))
             nameSource = "来自陪伴插件 · Bot 对话里也是这个名字"
+        }
+        if let avatar = await gateway.fetchAvatar() {
+            ThemeStore.shared.remoteAvatarData = avatar
         }
     }
     func startPolling() {

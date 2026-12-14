@@ -10,6 +10,9 @@ final class ThemeStore: ObservableObject {
     @Published var wallpaperLight: Data? { didSet { UserDefaults.standard.set(wallpaperLight, forKey: "bg_light") } }
     @Published var wallpaperDark: Data? { didSet { UserDefaults.standard.set(wallpaperDark, forKey: "bg_dark") } }
     @Published var avatarData: Data? { didSet { UserDefaults.standard.set(avatarData, forKey: "avatar_png") } }
+    /// 网关 /avatar 同步的 Bot 头像（本机未换头像时显示；与本机自定义分开存）
+    @Published var remoteAvatarData: Data? { didSet { UserDefaults.standard.set(remoteAvatarData, forKey: "remote_avatar") } }
+    var effectiveAvatarData: Data? { avatarData ?? remoteAvatarData }
     private init() {
         let d = UserDefaults.standard
         // 安卓默认风格 aurora（极光薄荷），不是 ocean
@@ -19,6 +22,7 @@ final class ThemeStore: ObservableObject {
         wallpaperLight = d.data(forKey: "bg_light")
         wallpaperDark = d.data(forKey: "bg_dark")
         avatarData = d.data(forKey: "avatar_png")
+        remoteAvatarData = d.data(forKey: "remote_avatar")
     }
     var isLight: Bool { mode == "light" && Theme.lightCapable.contains(style) }
     var palette: Theme.Palette { Theme.palette(style: style, light: isLight) }
@@ -441,7 +445,7 @@ struct AvatarView: View {
     @ObservedObject var theme = ThemeStore.shared
     var body: some View {
         Group {
-            if let data = theme.avatarData, let img = UIImage(data: data) {
+            if let data = theme.effectiveAvatarData, let img = UIImage(data: data) {
                 Image(uiImage: img).resizable().scaledToFill()
             } else {
                 Circle().fill(Theme.accent)

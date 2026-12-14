@@ -105,6 +105,17 @@ final class GatewayClient {
     func fetchPersona() async -> GatewayResult {
         await request("/persona", method: "GET", payload: nil, token: sessionToken)
     }
+    /// Bot 头像：网关 GET /avatar 代理到 Together（QQ 头像/默认图），二进制非 JSON 信封。
+    func fetchAvatar() async -> Data? {
+        guard isPaired, let url = URL(string: baseUrl + "/avatar") else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.setValue(sessionToken, forHTTPHeaderField: "X-Companion-Mobile-Token")
+        req.setValue("image/*", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              (200...299).contains((response as? HTTPURLResponse)?.statusCode ?? 0),
+              !data.isEmpty, UIImage(data: data) != nil else { return nil }
+        return data
+    }
     func savePersona(name: String) async -> GatewayResult {
         await request("/persona", method: "POST",
                       payload: ["bot_name": String(name.trimmingCharacters(in: .whitespaces).prefix(12))],

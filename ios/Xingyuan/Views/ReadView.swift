@@ -358,6 +358,7 @@ struct ReadView: View {
         .background(GlassSurfaceBackground(
             cornerRadius: 28,
             tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+        .background(paperColors.bg, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.top, 52)
     }
@@ -404,6 +405,7 @@ struct ReadView: View {
         .background(GlassSurfaceBackground(
             cornerRadius: 28,
             tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+        .background(paperColors.bg, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 
     /// 安卓 iconAction：11.5 secondary 常规、内边距 6/8、等宽、按压 0.96
@@ -433,6 +435,7 @@ struct ReadView: View {
             .padding(.vertical, 14)
             .background(GlassSurfaceBackground(
                 cornerRadius: 28, tint: theme.palette.glassFillSubtle))
+            .background(paperColors.bg, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -463,6 +466,8 @@ struct ReadView: View {
         .padding(.vertical, 9)
         .background(GlassSurfaceBackground(
             tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+        // 玻璃渐变尾端近乎透明，正文会透出来与条内文字重叠；垫一层不透明纸面色
+        .background(paperColors.bg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     /// 划词提问条：圆角 20、内边距 12/10、底距 24，出现时顶替底部浮岛
@@ -490,6 +495,7 @@ struct ReadView: View {
         .padding(.vertical, 10)
         .background(GlassSurfaceBackground(
             tint: theme.palette.strongSurfaceTint(strength: theme.glassStrength)))
+        .background(paperColors.bg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private func sendSelectionQuestion(_ selected: String) {

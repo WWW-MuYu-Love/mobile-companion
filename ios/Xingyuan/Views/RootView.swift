@@ -51,10 +51,10 @@ struct RootView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        // Only the background (GlassBackground above) is edge-to-edge; content
-        // must respect the top safe area or headers slide under the status bar.
-        // Bottom stays ignored so the floating tab bar keeps its position.
-        .ignoresSafeArea(.container, edges: [.bottom])
+        // Only the background is edge-to-edge. Bottom safe area must stay:
+        // ignoring it pinned the tab island over the keyboard and let it
+        // cover scroll content / inputs (界面重叠). Pages already carry
+        // 132pt bottom padding to clear the floating island.
         .animation(.easeInOut(duration: 0.25), value: app.toast)
         .preferredColorScheme(theme.isLight ? .light : .dark)
         .overlay {
@@ -252,6 +252,9 @@ struct AndroidSwitch: View {
 /// 内容区限高屏高 72% 内部滚动、按钮行常驻（高 52，按钮 48 等宽，间距 16 =
 /// negative marginEnd 8 + positive marginStart 8；单个按钮的 8 内缩由调用方加）。
 /// 点面板外关闭（cancelable 且未锁定时）；dismissLocked 对应 setDismissLocked。
+/// 呈现高度按面板实测内容定档（安卓窗口高 wrap-content），不能用 .large：
+/// 全屏档位下系统蒙层把深色底压成一整片黑，面板上方全是空白（连接弹窗）。
+/// 保留 .large 作为可上拉档位，给键盘/长内容留展开空间。
 struct GlassSheetContainer<Content: View, Buttons: View>: View {
     var title: String
     var messages: [String] = []
@@ -272,10 +275,33 @@ struct GlassSheetContainer<Content: View, Buttons: View>: View {
                 .padding(.horizontal, 24).padding(.bottom, 14)
                 .frame(maxWidth: 616 + 48)
         }
-        .presentationDetents([.large])
+        .presentationDetents([.height(fittedHeight), .large])
         .presentationBackground(.clear)
         .presentationDragIndicator(.hidden)
         .interactiveDismissDisabled(!cancelable || dismissLocked)
+    }
+
+    /// 底部安全区（home indicator）：定档高度是 sheet 总高，含安全区，
+    /// 不补上会把面板顶部顶出 sheet 被裁。取 key window 的值，
+    /// 键盘弹出不改变它（键盘不进 safeAreaInsets）。
+    private var bottomInset: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.bottom }
+            .first ?? 0
+    }
+
+    /// 内容滚动区高度上限：屏高 72%（安卓 BoundedScrollView），
+    /// 横屏时再收一档，保证面板 + 底距 + 安全区不超出屏高。
+    private var scrollCap: CGFloat {
+        let screenHeight = UIScreen.main.bounds.height
+        return max(120, min(screenHeight * 0.72,
+                            screenHeight - 113 - bottomInset - 24))
+    }
+
+    /// sheet 定档高度 = 面板高 + 底距 14 + 底部安全区。
+    /// 面板高 = 上内边距 10 + 把手 19（4+5+10）+ 内容区 + 按钮行 52 + 下内边距 18。
+    private var fittedHeight: CGFloat {
+        99 + min(contentHeight, scrollCap) + 14 + bottomInset
     }
 
     private var panel: some View {
@@ -305,7 +331,7 @@ struct GlassSheetContainer<Content: View, Buttons: View>: View {
                 })
             }
             .onPreferenceChange(SheetContentHeightKey.self) { contentHeight = $0 }
-            .frame(height: min(contentHeight, UIScreen.main.bounds.height * 0.72))
+            .frame(height: min(contentHeight, scrollCap))
             buttons.frame(height: 52, alignment: .bottom)
         }
         .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 18)

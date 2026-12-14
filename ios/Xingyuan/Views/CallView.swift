@@ -216,7 +216,7 @@ struct CallView: View {
     /// 安卓头像是圆角方形玻璃面（顶栏 34/圆角 12，身份层 122/圆角 20），不是圆形。
     func avatarSquare(size: CGFloat, radius: CGFloat) -> some View {
         Group {
-            if let data = theme.avatarData, let img = UIImage(data: data) {
+            if let data = theme.effectiveAvatarData, let img = UIImage(data: data) {
                 Image(uiImage: img).resizable().scaledToFill()
             } else {
                 ZStack {

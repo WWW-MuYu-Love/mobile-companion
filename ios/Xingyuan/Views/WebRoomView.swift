@@ -266,6 +266,21 @@ private struct RoomPressStyle: ButtonStyle {
     }
 }
 
+/// 房间页缩放锁定（安卓 setSupportZoom(false)）：zoom scale 上下限
+/// 都钉在 1、关回弹缩放、禁捏合手势；已被捏偏时无动画拉回。
+/// 单靠这里仍可能被 WebKit 按 viewport 重置，故另有 zoomLockScript
+/// 锁 viewport，两层一起才稳。
+private func lockRoomZoom(_ webView: WKWebView) {
+    let scrollView = webView.scrollView
+    scrollView.minimumZoomScale = 1
+    scrollView.maximumZoomScale = 1
+    scrollView.bouncesZoom = false
+    scrollView.pinchGestureRecognizer?.isEnabled = false
+    if scrollView.zoomScale != 1 {
+        scrollView.setZoomScale(1, animated: false)
+    }
+}
+
 private struct RoomWebView: UIViewRepresentable {
     var url: URL
     var reloadToken: Int
@@ -296,12 +311,22 @@ private struct RoomWebView: UIViewRepresentable {
         config.userContentController.addScriptMessageHandler(
             context.coordinator, contentWorld: .page, name: "xingyuanMic"
         )
+        // 安卓 setSupportZoom(false) 的网页层等价：锁 viewport 禁捏合/
+        // 双击缩放。只禁 scrollView.pinchGestureRecognizer 不够——它在
+        // makeUIView 时常还没创建（可选链落空），页面加载后 WebKit
+        // 又按 viewport 重置 zoom scale，于是游戏/协同页仍能捏小到
+        // 四成、整页浮在玻璃背景上（缩放重影）。保留页面原 viewport
+        // 内容，只追加 maximum-scale/user-scalable，不动其布局宽度。
+        config.userContentController.addUserScript(WKUserScript(
+            source: RoomWebCoordinator.zoomLockScript,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        ))
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
-        // 安卓 setSupportZoom(false)：房间页不做原生捏合缩放。
-        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
+        lockRoomZoom(webView)
         webView.uiDelegate = context.coordinator
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
@@ -311,6 +336,9 @@ private struct RoomWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
+        // pinch recognizer 可能在 makeUIView 之后才被 WebKit 创建，
+        // 每次 update 再禁一次，并把已被捏偏的 scale 拉回 1。
+        lockRoomZoom(uiView)
         context.coordinator.bindCallbacks(from: self)
         if reloadToken != context.coordinator.lastReloadToken {
             context.coordinator.lastReloadToken = reloadToken
@@ -431,6 +459,9 @@ private final class RoomWebCoordinator: NSObject, WKUIDelegate, WKNavigationDele
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // 页面加载完 WebKit 可能已重置 zoom scale / 新建 pinch
+        // recognizer，再锁一次（见 lockRoomZoom）。
+        lockRoomZoom(webView)
         // 安卓 onPageFinished：只隐藏加载态，错误面板不随之消失。
         reportLoading(false)
         reportCanGoBack(webView)
@@ -597,6 +628,29 @@ private final class RoomWebCoordinator: NSObject, WKUIDelegate, WKNavigationDele
             && left.host == right.host
             && effectivePort(of: left) == effectivePort(of: right)
     }
+
+    /// 锁 viewport 禁缩放：已有 meta 时只追加 maximum-scale=1 与
+    /// user-scalable=no（去掉原有的 maximum-scale/user-scalable
+    /// 旧值防冲突），没有 meta 时按移动端默认新建。documentEnd
+    /// 注入，此时 head/meta 已解析完。
+    static let zoomLockScript = """
+    (function () {
+      var meta = document.querySelector('meta[name="viewport"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.name = 'viewport';
+        meta.content = 'width=device-width, initial-scale=1';
+        document.head.appendChild(meta);
+      }
+      var parts = meta.content.split(',').map(function (p) {
+        return p.trim();
+      }).filter(function (p) {
+        return p && !/^(maximum-scale|user-scalable)\\s*=/i.test(p);
+      });
+      parts.push('maximum-scale=1', 'user-scalable=no');
+      meta.content = parts.join(', ');
+    })();
+    """
 
     /// 仅当原生 mediaDevices.getUserMedia 缺失（非安全上下文）时生效：
     /// getUserMedia 返回 WebAudio 生成的音频流，样本由原生麦克风推送；
